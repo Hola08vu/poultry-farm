@@ -1,122 +1,104 @@
-# Project Implementation Plan: Poultry Operations Tracker
+# Project Implementation Plan: Poultry Batch Tracker (Meat & Layers)
 
 ## 1. Project Overview
-**Goal:** Build a mobile-first web application to track expenses, sales, and profits for a poultry farming operation.
-**Architecture:** Single Page Application (SPA) using React talking directly to Supabase (BaaS).
-**Core Philosophy:** "No backend server." Logic lives in the React frontend; data and security live in Supabase.
+**Goal:** Build a mobile-first web application to track poultry farming operations by **Batch** (Flock).
+**Core Logic:**
+* The farm runs multiple "Batches" (e.g., "Broiler Group A", "Layer Flock 2026").
+* **Meat Batches:** Focus on feed expenses vs. meat sales (weight).
+* **Layer Batches:** Focus on feed expenses vs. egg sales (daily) + eventual bird sales (culling).
+* **profitability** is calculated *per batch*.
+**Architecture:** React (Frontend) + Supabase (Database/Auth).
 
-## 2. Tech Stack Requirements
-* **Framework:** React (Vite setup)
-* **Language:** JavaScript (ES6+) or TypeScript (preferred)
-* **Styling:** Tailwind CSS (for rapid, mobile-responsive UI) + Lucide React (for icons)
-* **Routing:** React Router DOM (v6)
-* **State/Data:** `@supabase/supabase-js` for direct database interaction.
-* **Charts (Optional):** Recharts (for simple visualization of profits).
-* **Hosting:** Vercel/Netlify (Frontend) + Supabase (Backend).
-
-## 3. Database Schema (Supabase)
-*Provide the following SQL to set up the database. All tables must have Row Level Security (RLS) enabled so users can only see their own data.*
+## 2. Database Schema (Supabase)
+*Provide the following SQL to set up the database. All tables must have Row Level Security (RLS).*
 
 ### Tables
 
-1.  **`breeds`**
-    * `id`: uuid (Primary Key, default: `gen_random_uuid()`)
-    * `user_id`: uuid (References `auth.users`, not null)
-    * `name`: text (e.g., "Rhode Island Red", "Broiler Batch 1")
-    * `description`: text (Optional)
-    * `created_at`: timestamptz (default: `now()`)
+1.  **`batches`** (Replaces 'breeds')
+    * `id`: uuid (Primary Key)
+    * `user_id`: uuid (References `auth.users`)
+    * `name`: text (e.g., "Spring Broilers 2024")
+    * `type`: text (Enum: 'meat', 'layer')
+    * `status`: text (Enum: 'active', 'completed') — *Used to archive old flocks.*
+    * `start_date`: date
+    * `initial_count`: integer (How many birds did we start with?)
+    * `created_at`: timestamptz
 
 2.  **`expenses`**
     * `id`: uuid (Primary Key)
     * `user_id`: uuid (References `auth.users`)
-    * `breed_id`: uuid (Foreign Key -> `breeds.id`, Nullable - some expenses might be general)
-    * `category`: text (Enum/Check: 'feed', 'medicine', 'utilities', 'other')
-    * `amount`: numeric (Not null)
-    * `date`: date (default: `now()`)
+    * `batch_id`: uuid (Foreign Key -> `batches.id`)
+    * `category`: text (Enum: 'feed', 'medicine', 'utilities', 'other')
+    * `amount`: numeric
+    * `date`: date
     * `notes`: text
-    * `created_at`: timestamptz
 
 3.  **`sales`**
     * `id`: uuid (Primary Key)
     * `user_id`: uuid (References `auth.users`)
-    * `breed_id`: uuid (Foreign Key -> `breeds.id`)
-    * `weight_kg`: numeric (Weight in KG)
-    * `price_per_kg`: numeric
-    * `total_revenue`: numeric (Calculated: weight * price)
+    * `batch_id`: uuid (Foreign Key -> `batches.id`)
+    * `type`: text (Enum: 'meat', 'eggs', 'manure') — *Crucial for Layers who sell both eggs and meat.*
+    * `quantity_count`: integer (Number of birds sold OR Number of egg trays/pieces)
+    * `weight_kg`: numeric (Nullable. Required if type='meat')
+    * `price_per_unit`: numeric (Price per kg OR Price per egg/tray)
+    * `total_revenue`: numeric (Calculated)
     * `date`: date
-    * `notes`: text
-    * `created_at`: timestamptz
 
 ### Security (RLS)
-* Enable RLS on all three tables.
-* Create Policy: "Users can only view/insert/update/delete their own data" (where `auth.uid() = user_id`).
+* Enable RLS on all tables.
+* Policy: `auth.uid() = user_id` for ALL operations (Select, Insert, Update, Delete).
 
-## 4. Frontend Application Structure
+## 3. Frontend Application Structure
 
-### A. Global Setup
-* Initialize Supabase client in `src/supabaseClient.js`.
-* Use Environment Variables: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`.
-* **Auth Wrapper:** Create an `AuthProvider` context to handle checking if a user is logged in. If not, redirect to a Login page.
+### A. Dashboard (Home)
+**Logic:** Fetch only `status = 'active'` batches.
+* **Meat Section (Active Batches):**
+    * Card: "Broiler Batch A" -> Show Total Spent vs. Total Sales.
+* **Layer Section (Active Batches):**
+    * Card: "Layer Flock 1" -> Show Total Spent vs. Egg Sales (This Month/All Time).
+* **Quick Actions Floating Button (+):**
+    * Options: "Log Eggs", "New Expense", "New Sale".
 
-### B. Pages & Features
+### B. Features & Pages
 
-#### 1. Dashboard (Home)
-* **Summary Cards:**
-    * Total Active Breeds.
-    * Total Revenue (All time or Monthly).
-    * Total Expenses (All time or Monthly).
-    * **Net Profit** (Revenue - Expenses) - Highlight in Green/Red.
-* **Recent Activity:** A small list showing the last 5 transactions (mixed sales and expenses).
+#### 1. Batch Management (`/batches`)
+* **Create Batch Form:** Input Name, Type (Radio: Meat/Layer), Start Date, Initial Count.
+* **Archive Batch:** A button to "Mark as Completed." This hides it from the dashboard but keeps it in reports.
 
-#### 2. Breed Management (`/breeds`)
-* **List View:** Cards showing breed names.
-* **Add/Edit Modal:** Simple form to add a new breed name.
+#### 2. Sales Entry Logic (`/sales/new`)
+* **Step 1:** Select Batch.
+* **Step 2 (Conditional UI):**
+    * *If Batch Type == 'Meat':* Show inputs for **Weight (kg)** and **Price per kg**.
+    * *If Batch Type == 'Layer':* Ask "What are you selling?" (Radio: Eggs | Old Birds).
+        * *If Eggs:* Show **Quantity (Trays/Pcs)** and **Price per Tray**.
+        * *If Old Birds:* Show **Weight (kg)** and **Price per kg**.
+* **Step 3:** Auto-calculate `Total Revenue` and Save.
 
-#### 3. Expense Tracker (`/expenses`)
-* **Input Form:**
-    * Select Breed (Dropdown from `breeds` table).
-    * Category (Select: Feed, Meds, etc.).
-    * Amount (Number input).
-    * Date (Date picker).
-* **History Table:** List of past expenses with filter by Category.
+#### 3. Expense Entry (`/expenses/new`)
+* Simple form: Select Batch -> Category -> Amount -> Date.
 
-#### 4. Sales Tracker (`/sales`)
-* **Input Form:**
-    * Select Breed.
-    * Weight (kg).
-    * Price per kg.
-    * *Auto-calculate*: Show the "Total Revenue" field as read-only (calculated dynamically as user types weight/price).
-* **History Table:** List of sales showing Date, Breed, Weight, and Total Earned.
+#### 4. Reports (`/reports`)
+* **Batch P&L:** A detailed view for a specific batch (Active or Completed).
+    * *Formula:* `Total Revenue` (Eggs + Meat) - `Total Expenses` = `Net Profit`.
+    * *Metric:* Cost of Production (Total Expense / Total Birds or Total Eggs).
 
-## 5. UI/UX Guidelines
-* **Mobile First:** Buttons should be large enough for touch targets.
-* **Navigation:** A fixed bottom navigation bar (like an app) for mobile: [Home] [Expenses] [Sales] [Breeds].
-* **Feedback:** Show success toasts/alerts when data is saved.
-* **Loading States:** Show a spinner while fetching data from Supabase.
+## 4. Implementation Steps for Kimi/AI
 
-## 6. Implementation Steps for Kimi/AI
+**Step 1: Setup & Config**
+* Initialize Vite (React) + Tailwind + Supabase Client.
+* Install `lucide-react` for icons (Egg icon, Bird icon, Dollar icon).
 
-**Step 1: Setup & Configuration**
-* Generate the `npm create vite@latest` command.
-* Install dependencies: `npm install @supabase/supabase-js react-router-dom lucide-react clsx tailwind-merge`.
-* Setup Tailwind CSS.
-* Create the Supabase client file.
+**Step 2: Database Migration**
+* **Critical:** Provide the SQL to drop old tables (if any) and create the new `batches`, `sales`, `expenses` tables with the updated schema (handling `type` enums correctly).
 
-**Step 2: Database Setup (SQL)**
-* Provide the raw SQL to run in the Supabase SQL Editor to create tables and RLS policies.
+**Step 3: State Management**
+* Create a React Context or Hook (`useBatches`) to fetch active batches globally, as they are needed for every dropdown menu.
 
-**Step 3: Authentication (Basic)**
-* Create a simple Login component (Email/Password).
-* Create a Protected Route wrapper to lock the app behind login.
+**Step 4: The Forms (The Complex Part)**
+* Build the **Sales Form** with the conditional logic (Meat vs. Layer switching). *This is the most important UI component.*
 
-**Step 4: Core Components**
-* Create the Layout (Navbar/Bottom Nav).
-* Implement the Dashboard logic (fetching sums).
+**Step 5: Dashboard & Calculation**
+* Implement the `sum` logic to aggregate sales/expenses by `batch_id` to display the "Current Profit" on the dashboard cards.
 
-**Step 5: Feature Implementation**
-* Implement Breeds (CRUD).
-* Implement Expenses (Form + Insert logic).
-* Implement Sales (Form + Auto-calc logic + Insert).
-
-## 7. Next Actions
-Please start by generating **Step 2 (Database SQL)** so I can set up my Supabase backend first. Then, guide me through **Step 1 (Project Setup)**.
+## 5. Next Actions
+Please start by generating **Step 2 (The Updated SQL Schema)** so I can reset my database to support Batches and Egg tracking.

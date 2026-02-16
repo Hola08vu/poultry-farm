@@ -1,15 +1,17 @@
 import React, { useState, useEffect } from 'react'
-import { Users, TrendingUp, TrendingDown, Wallet, ArrowUpRight, ArrowDownRight } from 'lucide-react'
+import { Users, TrendingUp, TrendingDown, Wallet, ArrowUpRight, ArrowDownRight, Egg, Drumstick } from 'lucide-react'
 import { supabase } from '../lib/supabaseClient'
 
 function Dashboard() {
   const [loading, setLoading] = useState(true)
   const [stats, setStats] = useState({
-    totalBreeds: 0,
+    activeMeatBatches: 0,
+    activeLayerBatches: 0,
     totalRevenue: 0,
     totalExpenses: 0,
     netProfit: 0,
   })
+  const [batchSummaries, setBatchSummaries] = useState([])
   const [recentActivity, setRecentActivity] = useState([])
 
   useEffect(() => {
@@ -19,33 +21,28 @@ function Dashboard() {
   const fetchDashboardData = async () => {
     setLoading(true)
     try {
-      // Fetch total breeds count
-      const { count: breedsCount } = await supabase
-        .from('breeds')
-        .select('*', { count: 'exact', head: true })
+      // Fetch batch summaries
+      const { data: summariesData } = await supabase
+        .from('batch_summary')
+        .select('*')
 
-      // Fetch total revenue
-      const { data: salesData } = await supabase
-        .from('sales')
-        .select('total_revenue')
+      setBatchSummaries(summariesData || [])
 
-      const totalRevenue = salesData?.reduce((sum, sale) => sum + Number(sale.total_revenue), 0) || 0
-
-      // Fetch total expenses
-      const { data: expensesData } = await supabase
-        .from('expenses')
-        .select('amount')
-
-      const totalExpenses = expensesData?.reduce((sum, expense) => sum + Number(expense.amount), 0) || 0
+      // Calculate stats from summaries
+      const activeMeatBatches = summariesData?.filter(s => s.type === 'meat' && s.status === 'active').length || 0
+      const activeLayerBatches = summariesData?.filter(s => s.type === 'layer' && s.status === 'active').length || 0
+      const totalRevenue = summariesData?.reduce((sum, s) => sum + Number(s.total_sales), 0) || 0
+      const totalExpenses = summariesData?.reduce((sum, s) => sum + Number(s.total_expenses), 0) || 0
 
       setStats({
-        totalBreeds: breedsCount || 0,
+        activeMeatBatches,
+        activeLayerBatches,
         totalRevenue,
         totalExpenses,
         netProfit: totalRevenue - totalExpenses,
       })
 
-      // Fetch recent activity (last 5 transactions)
+      // Fetch recent activity
       await fetchRecentActivity()
     } catch (error) {
       console.error('Error fetching dashboard data:', error)
@@ -63,7 +60,8 @@ function Dashboard() {
           id,
           total_revenue,
           date,
-          breed:breeds(name)
+          type,
+          batch:batches(name)
         `)
         .order('created_at', { ascending: false })
         .limit(3)
@@ -76,24 +74,28 @@ function Dashboard() {
           amount,
           category,
           date,
-          breed:breeds(name)
+          batch:batches(name)
         `)
         .order('created_at', { ascending: false })
         .limit(3)
 
       // Combine and sort by date
-      const sales = (recentSales || []).map(sale => ({
-        ...sale,
-        type: 'sale',
-        displayAmount: sale.total_revenue,
-        displayName: `Sale - ${sale.breed?.name || 'Unknown Breed'}`,
-      }))
+      const sales = (recentSales || [])
+        .filter(sale => !sale.deleted_at)
+        .map(sale => ({
+          ...sale,
+          type: 'sale',
+          displayAmount: sale.total_revenue,
+          displayName: `${sale.type.charAt(0).toUpperCase() + sale.type.slice(1)} Sale - ${sale.batch?.name || 'Unknown Batch'}`,
+        }))
 
-      const expenses = (recentExpenses || []).map(expense => ({
+      const expenses = (recentExpenses || [])
+        .filter(exp => !exp.deleted_at)
+        .map(expense => ({
         ...expense,
         type: 'expense',
         displayAmount: expense.amount,
-        displayName: `${expense.category.charAt(0).toUpperCase() + expense.category.slice(1)} - ${expense.breed?.name || 'General'}`,
+        displayName: `${expense.category.charAt(0).toUpperCase() + expense.category.slice(1)} - ${expense.batch?.name || 'Unknown Batch'}`,
       }))
 
       const combined = [...sales, ...expenses]
@@ -135,15 +137,28 @@ function Dashboard() {
 
       {/* Stats Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Total Breeds */}
+        {/* Active Meat Batches */}
         <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-sm font-medium text-gray-600">Total Breeds</p>
-              <p className="text-2xl font-bold text-gray-900 mt-1">{stats.totalBreeds}</p>
+              <p className="text-sm font-medium text-gray-600">Active Meat Batches</p>
+              <p className="text-2xl font-bold text-gray-900 mt-1">{stats.activeMeatBatches}</p>
             </div>
-            <div className="bg-blue-100 p-3 rounded-lg">
-              <Users className="h-6 w-6 text-blue-600" />
+            <div className="bg-red-100 p-3 rounded-lg">
+              <Drumstick className="h-6 w-6 text-red-600" />
+            </div>
+          </div>
+        </div>
+
+        {/* Active Layer Batches */}
+        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-sm font-medium text-gray-600">Active Layer Batches</p>
+              <p className="text-2xl font-bold text-gray-900 mt-1">{stats.activeLayerBatches}</p>
+            </div>
+            <div className="bg-yellow-100 p-3 rounded-lg">
+              <Egg className="h-6 w-6 text-yellow-600" />
             </div>
           </div>
         </div>
@@ -181,35 +196,66 @@ function Dashboard() {
             <span>Costs</span>
           </div>
         </div>
+      </div>
 
-        {/* Net Profit */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm font-medium text-gray-600">Net Profit</p>
-              <p className={`text-2xl font-bold mt-1 ${stats.netProfit >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                {formatCurrency(stats.netProfit)}
-              </p>
-            </div>
-            <div className={`p-3 rounded-lg ${stats.netProfit >= 0 ? 'bg-green-100' : 'bg-red-100'}`}>
-              <Wallet className={`h-6 w-6 ${stats.netProfit >= 0 ? 'text-green-600' : 'text-red-600'}`} />
-            </div>
+      {/* Net Profit Card */}
+      <div className={`rounded-xl shadow-sm p-6 ${stats.netProfit >= 0 ? 'bg-green-50 border border-green-200' : 'bg-red-50 border border-red-200'}`}>
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-sm font-medium text-gray-600">Net Profit/Loss</p>
+            <p className={`text-3xl font-bold mt-1 ${stats.netProfit >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+              {stats.netProfit >= 0 ? '+' : ''}{formatCurrency(stats.netProfit)}
+            </p>
           </div>
-          <div className={`flex items-center mt-2 text-sm ${stats.netProfit >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-            {stats.netProfit >= 0 ? (
-              <>
-                <ArrowUpRight className="h-4 w-4 mr-1" />
-                <span>Profit</span>
-              </>
-            ) : (
-              <>
-                <ArrowDownRight className="h-4 w-4 mr-1" />
-                <span>Loss</span>
-              </>
-            )}
+          <div className={`p-4 rounded-lg ${stats.netProfit >= 0 ? 'bg-green-100' : 'bg-red-100'}`}>
+            <Wallet className={`h-8 w-8 ${stats.netProfit >= 0 ? 'text-green-600' : 'text-red-600'}`} />
           </div>
         </div>
       </div>
+
+      {/* Active Batches Summary */}
+      {batchSummaries.filter(s => s.status === 'active').length > 0 && (
+        <div className="bg-white rounded-xl shadow-sm border border-gray-100">
+          <div className="p-6 border-b border-gray-100">
+            <h3 className="text-lg font-semibold text-gray-900">Active Batches Performance</h3>
+            <p className="text-sm text-gray-600 mt-1">Current profit/loss by batch</p>
+          </div>
+          <div className="divide-y divide-gray-100">
+            {batchSummaries
+              .filter(s => s.status === 'active')
+              .map((batch) => {
+                const isProfitable = (batch.net_profit || 0) >= 0
+                return (
+                  <div key={batch.batch_id} className="p-4 flex items-center justify-between hover:bg-gray-50 transition-colors">
+                    <div className="flex items-center gap-4">
+                      <div className={`p-2 rounded-lg ${batch.type === 'meat' ? 'bg-red-100' : 'bg-yellow-100'}`}>
+                        {batch.type === 'meat' ? (
+                          <Drumstick className="h-5 w-5 text-red-600" />
+                        ) : (
+                          <Egg className="h-5 w-5 text-yellow-600" />
+                        )}
+                      </div>
+                      <div>
+                        <p className="font-medium text-gray-900">{batch.name}</p>
+                        <p className="text-sm text-gray-500">
+                          {batch.initial_count} birds • {batch.type}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <p className={`font-semibold ${isProfitable ? 'text-green-600' : 'text-red-600'}`}>
+                        {isProfitable ? '+' : ''}{formatCurrency(batch.net_profit || 0)}
+                      </p>
+                      <p className="text-xs text-gray-500">
+                        Spent: {formatCurrency(batch.total_expenses || 0)}
+                      </p>
+                    </div>
+                  </div>
+                )
+              })}
+          </div>
+        </div>
+      )}
 
       {/* Recent Activity */}
       <div className="bg-white rounded-xl shadow-sm border border-gray-100">

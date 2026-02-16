@@ -1,111 +1,289 @@
--- Poultry Operations Tracker Database Schema
+-- Poultry Batch Tracker - Database Schema (Updated)
+-- This schema supports tracking of meat and layer batches with expenses and sales
 -- Run this in your Supabase SQL Editor
 
 -- ============================================
--- 1. BREEDS TABLE
+-- STEP 1: DROP OLD TABLES (if they exist)
 -- ============================================
-CREATE TABLE breeds (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
-    name TEXT NOT NULL,
-    description TEXT,
-    created_at TIMESTAMPTZ DEFAULT NOW()
+DROP TABLE IF EXISTS public.sales CASCADE;
+DROP TABLE IF EXISTS public.expenses CASCADE;
+DROP TABLE IF EXISTS public.breeds CASCADE;
+DROP TABLE IF EXISTS public.batches CASCADE;
+
+-- ============================================
+-- STEP 2: CREATE TABLES
+-- ============================================
+
+-- Batches Table (replaces 'breeds')
+CREATE TABLE public.batches (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    name text NOT NULL,
+    type text NOT NULL CHECK (type IN ('meat', 'layer')),
+    status text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'completed')),
+    start_date date NOT NULL,
+    initial_count integer NOT NULL CHECK (initial_count > 0),
+    created_at timestamptz DEFAULT NOW(),
+    updated_at timestamptz DEFAULT NOW()
 );
 
--- Enable RLS
-ALTER TABLE breeds ENABLE ROW LEVEL SECURITY;
-
--- RLS Policy: Users can only access their own breeds
-CREATE POLICY "Users can only access their own breeds" ON breeds
-    FOR ALL USING (auth.uid() = user_id);
-
--- ============================================
--- 2. EXPENSES TABLE
--- ============================================
-CREATE TABLE expenses (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
-    breed_id UUID REFERENCES breeds(id) ON DELETE SET NULL,
-    category TEXT NOT NULL CHECK (category IN ('feed', 'medicine', 'utilities', 'other')),
-    amount NUMERIC NOT NULL CHECK (amount >= 0),
-    date DATE DEFAULT CURRENT_DATE,
-    notes TEXT,
-    created_at TIMESTAMPTZ DEFAULT NOW()
+-- Expenses Table
+CREATE TABLE public.expenses (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    batch_id uuid NOT NULL REFERENCES public.batches(id) ON DELETE CASCADE,
+    category text NOT NULL CHECK (category IN ('feed', 'medicine', 'utilities', 'other')),
+    item_name text NOT NULL,
+    feed_type text,
+    quantity numeric CHECK (quantity > 0),
+    price_per_unit numeric CHECK (price_per_unit >= 0),
+    amount numeric NOT NULL CHECK (amount >= 0),
+    unit_type text DEFAULT 'bora',
+    date date NOT NULL,
+    notes text,
+    created_at timestamptz DEFAULT NOW(),
+    deleted_at timestamptz DEFAULT NULL
 );
 
--- Enable RLS
-ALTER TABLE expenses ENABLE ROW LEVEL SECURITY;
-
--- RLS Policy: Users can only access their own expenses
-CREATE POLICY "Users can only access their own expenses" ON expenses
-    FOR ALL USING (auth.uid() = user_id);
-
--- ============================================
--- 3. SALES TABLE
--- ============================================
-CREATE TABLE sales (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
-    breed_id UUID REFERENCES breeds(id) ON DELETE SET NULL,
-    weight_kg NUMERIC NOT NULL CHECK (weight_kg >= 0),
-    price_per_kg NUMERIC NOT NULL CHECK (price_per_kg >= 0),
-    total_revenue NUMERIC NOT NULL CHECK (total_revenue >= 0),
-    date DATE DEFAULT CURRENT_DATE,
-    notes TEXT,
-    created_at TIMESTAMPTZ DEFAULT NOW()
+-- Sales Table
+CREATE TABLE public.sales (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    batch_id uuid NOT NULL REFERENCES public.batches(id) ON DELETE CASCADE,
+    type text NOT NULL CHECK (type IN ('meat', 'eggs', 'manure')),
+    quantity_count integer NOT NULL CHECK (quantity_count > 0),
+    weight_kg numeric CHECK (weight_kg >= 0),
+    price_per_unit numeric NOT NULL CHECK (price_per_unit >= 0),
+    total_revenue numeric GENERATED ALWAYS AS (quantity_count * price_per_unit) STORED,
+    date date NOT NULL,
+    created_at timestamptz DEFAULT NOW(),
+    deleted_at timestamptz DEFAULT NULL
 );
 
--- Enable RLS
-ALTER TABLE sales ENABLE ROW LEVEL SECURITY;
+-- ============================================
+-- STEP 3: CREATE INDEXES FOR PERFORMANCE
+-- ============================================
+CREATE INDEX idx_batches_user_id ON public.batches(user_id);
+CREATE INDEX idx_batches_status ON public.batches(status);
+CREATE INDEX idx_batches_user_status ON public.batches(user_id, status);
 
--- RLS Policy: Users can only access their own sales
-CREATE POLICY "Users can only access their own sales" ON sales
-    FOR ALL USING (auth.uid() = user_id);
+CREATE INDEX idx_expenses_user_id ON public.expenses(user_id);
+CREATE INDEX idx_expenses_batch_id ON public.expenses(batch_id);
+CREATE INDEX idx_expenses_user_batch ON public.expenses(user_id, batch_id);
+CREATE INDEX idx_expenses_date ON public.expenses(date);
+CREATE INDEX idx_expenses_deleted_at ON public.expenses(deleted_at) WHERE deleted_at IS NULL;
+
+CREATE INDEX idx_sales_user_id ON public.sales(user_id);
+CREATE INDEX idx_sales_batch_id ON public.sales(batch_id);
+CREATE INDEX idx_sales_user_batch ON public.sales(user_id, batch_id);
+CREATE INDEX idx_sales_date ON public.sales(date);
+CREATE INDEX idx_sales_type ON public.sales(type);
+CREATE INDEX idx_sales_deleted_at ON public.sales(deleted_at) WHERE deleted_at IS NULL;
 
 -- ============================================
--- 4. INDEXES FOR PERFORMANCE
+-- STEP 4: ENABLE ROW LEVEL SECURITY (RLS)
 -- ============================================
-CREATE INDEX idx_breeds_user_id ON breeds(user_id);
-CREATE INDEX idx_expenses_user_id ON expenses(user_id);
-CREATE INDEX idx_expenses_breed_id ON expenses(breed_id);
-CREATE INDEX idx_expenses_date ON expenses(date);
-CREATE INDEX idx_sales_user_id ON sales(user_id);
-CREATE INDEX idx_sales_breed_id ON sales(breed_id);
-CREATE INDEX idx_sales_date ON sales(date);
+ALTER TABLE public.batches ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.expenses ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.sales ENABLE ROW LEVEL SECURITY;
 
 -- ============================================
--- 5. FUNCTION TO AUTO-CALCULATE TOTAL REVENUE
+-- STEP 5: CREATE RLS POLICIES
 -- ============================================
-CREATE OR REPLACE FUNCTION calculate_total_revenue()
+
+-- Batches Policies
+CREATE POLICY "Users can view their own batches" ON public.batches
+    FOR SELECT USING (auth.uid() = user_id);
+
+CREATE POLICY "Users can insert their own batches" ON public.batches
+    FOR INSERT WITH CHECK (auth.uid() = user_id);
+
+CREATE POLICY "Users can update their own batches" ON public.batches
+    FOR UPDATE USING (auth.uid() = user_id);
+
+CREATE POLICY "Users can delete their own batches" ON public.batches
+    FOR DELETE USING (auth.uid() = user_id);
+
+-- Expenses Policies
+CREATE POLICY "Users can view their own expenses" ON public.expenses
+    FOR SELECT USING (auth.uid() = user_id AND deleted_at IS NULL);
+
+CREATE POLICY "Users can view their own deleted expenses" ON public.expenses
+    FOR SELECT USING (auth.uid() = user_id AND deleted_at IS NOT NULL);
+
+CREATE POLICY "Users can insert their own expenses" ON public.expenses
+    FOR INSERT WITH CHECK (auth.uid() = user_id);
+
+CREATE POLICY "Users can update their own expenses" ON public.expenses
+    FOR UPDATE USING (auth.uid() = user_id);
+
+CREATE POLICY "Users can soft delete their own expenses" ON public.expenses
+    FOR UPDATE USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+
+-- Sales Policies
+CREATE POLICY "Users can view their own sales" ON public.sales
+    FOR SELECT USING (auth.uid() = user_id AND deleted_at IS NULL);
+
+CREATE POLICY "Users can view their own deleted sales" ON public.sales
+    FOR SELECT USING (auth.uid() = user_id AND deleted_at IS NOT NULL);
+
+CREATE POLICY "Users can insert their own sales" ON public.sales
+    FOR INSERT WITH CHECK (auth.uid() = user_id);
+
+CREATE POLICY "Users can update their own sales" ON public.sales
+    FOR UPDATE USING (auth.uid() = user_id);
+
+CREATE POLICY "Users can soft delete their own sales" ON public.sales
+    FOR UPDATE USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+
+-- ============================================
+-- STEP 6: CREATE TRIGGER FUNCTION FOR UPDATED_AT
+-- ============================================
+CREATE OR REPLACE FUNCTION public.handle_updated_at()
 RETURNS TRIGGER AS $$
 BEGIN
-    NEW.total_revenue := NEW.weight_kg * NEW.price_per_kg;
+    NEW.updated_at = NOW();
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
 
--- Trigger to auto-calculate total_revenue on insert/update
-DROP TRIGGER IF EXISTS trigger_calculate_total_revenue ON sales;
-CREATE TRIGGER trigger_calculate_total_revenue
-    BEFORE INSERT OR UPDATE ON sales
+CREATE TRIGGER batches_updated_at
+    BEFORE UPDATE ON public.batches
     FOR EACH ROW
-    EXECUTE FUNCTION calculate_total_revenue();
+    EXECUTE FUNCTION public.handle_updated_at();
 
 -- ============================================
--- 6. VIEWS FOR DASHBOARD
+-- STEP 7: CREATE HELPER VIEWS
 -- ============================================
 
--- View for monthly summary
-CREATE OR REPLACE VIEW monthly_summary AS
+-- View for batch summary (total expenses and sales - excludes deleted)
+CREATE OR REPLACE VIEW public.batch_summary AS
 SELECT 
-    DATE_TRUNC('month', date) as month,
-    user_id,
-    SUM(CASE WHEN type = 'sale' THEN amount ELSE 0 END) as total_revenue,
-    SUM(CASE WHEN type = 'expense' THEN amount ELSE 0 END) as total_expenses,
-    SUM(CASE WHEN type = 'sale' THEN amount ELSE -amount END) as net_profit
-FROM (
-    SELECT date, user_id, total_revenue as amount, 'sale' as type FROM sales
-    UNION ALL
-    SELECT date, user_id, amount, 'expense' as type FROM expenses
-) combined
-GROUP BY DATE_TRUNC('month', date), user_id;
+    b.id AS batch_id,
+    b.user_id,
+    b.name,
+    b.type,
+    b.status,
+    b.start_date,
+    b.initial_count,
+    COALESCE(e.total_expenses, 0) AS total_expenses,
+    COALESCE(s.total_sales, 0) AS total_sales,
+    COALESCE(s.total_sales, 0) - COALESCE(e.total_expenses, 0) AS net_profit
+FROM public.batches b
+LEFT JOIN (
+    SELECT batch_id, SUM(amount) AS total_expenses
+    FROM public.expenses
+    WHERE deleted_at IS NULL
+    GROUP BY batch_id
+) e ON b.id = e.batch_id
+LEFT JOIN (
+    SELECT batch_id, SUM(total_revenue) AS total_sales
+    FROM public.sales
+    WHERE deleted_at IS NULL
+    GROUP BY batch_id
+) s ON b.id = s.batch_id;
+
+-- View for sales breakdown by type (excludes deleted)
+CREATE OR REPLACE VIEW public.sales_by_type AS
+SELECT 
+    batch_id,
+    type,
+    SUM(quantity_count) AS total_quantity,
+    SUM(total_revenue) AS total_revenue
+FROM public.sales
+WHERE deleted_at IS NULL
+GROUP BY batch_id, type;
+
+-- View for deleted expenses (Recycle Bin)
+CREATE OR REPLACE VIEW public.deleted_expenses AS
+SELECT 
+    e.*,
+    b.name AS batch_name,
+    CASE 
+        WHEN e.deleted_at < NOW() - INTERVAL '30 days' THEN true 
+        ELSE false 
+    END AS can_permanently_delete,
+    CASE 
+        WHEN e.deleted_at < NOW() - INTERVAL '30 days' THEN 0
+        ELSE EXTRACT(EPOCH FROM (e.deleted_at + INTERVAL '30 days' - NOW())) / 86400
+    END AS days_remaining
+FROM public.expenses e
+LEFT JOIN public.batches b ON e.batch_id = b.id
+WHERE e.deleted_at IS NOT NULL;
+
+-- View for deleted sales (Recycle Bin)
+CREATE OR REPLACE VIEW public.deleted_sales AS
+SELECT 
+    s.*,
+    b.name AS batch_name,
+    CASE 
+        WHEN s.deleted_at < NOW() - INTERVAL '30 days' THEN true 
+        ELSE false 
+    END AS can_permanently_delete,
+    CASE 
+        WHEN s.deleted_at < NOW() - INTERVAL '30 days' THEN 0
+        ELSE EXTRACT(EPOCH FROM (s.deleted_at + INTERVAL '30 days' - NOW())) / 86400
+    END AS days_remaining
+FROM public.sales s
+LEFT JOIN public.batches b ON s.batch_id = b.id
+WHERE s.deleted_at IS NOT NULL;
+
+-- ============================================
+-- STEP 8: GRANT PERMISSIONS
+-- ============================================
+GRANT ALL ON public.batches TO authenticated;
+GRANT ALL ON public.expenses TO authenticated;
+GRANT ALL ON public.sales TO authenticated;
+GRANT ALL ON public.batch_summary TO authenticated;
+GRANT ALL ON public.sales_by_type TO authenticated;
+GRANT ALL ON public.deleted_expenses TO authenticated;
+GRANT ALL ON public.deleted_sales TO authenticated;
+
+-- Enable realtime for all tables
+ALTER PUBLICATION supabase_realtime ADD TABLE public.batches;
+ALTER PUBLICATION supabase_realtime ADD TABLE public.expenses;
+ALTER PUBLICATION supabase_realtime ADD TABLE public.sales;
+
+-- ============================================
+-- STEP 9: CLEANUP FUNCTION FOR OLD DELETED ITEMS
+-- ============================================
+CREATE OR REPLACE FUNCTION cleanup_old_deleted_items()
+RETURNS void AS $$
+BEGIN
+    -- Permanently delete expenses older than 30 days
+    DELETE FROM public.expenses 
+    WHERE deleted_at IS NOT NULL 
+    AND deleted_at < NOW() - INTERVAL '30 days';
+    
+    -- Permanently delete sales older than 30 days
+    DELETE FROM public.sales 
+    WHERE deleted_at IS NOT NULL 
+    AND deleted_at < NOW() - INTERVAL '30 days';
+END;
+$$ LANGUAGE plpgsql;
+
+-- ============================================
+-- STEP 10: RESTORE FUNCTION
+-- ============================================
+CREATE OR REPLACE FUNCTION restore_deleted_item(table_name text, item_id uuid)
+RETURNS boolean AS $$
+DECLARE
+    result boolean;
+BEGIN
+    IF table_name = 'expenses' THEN
+        UPDATE public.expenses 
+        SET deleted_at = NULL 
+        WHERE id = item_id AND deleted_at IS NOT NULL;
+        result := FOUND;
+    ELSIF table_name = 'sales' THEN
+        UPDATE public.sales 
+        SET deleted_at = NULL 
+        WHERE id = item_id AND deleted_at IS NOT NULL;
+        result := FOUND;
+    ELSE
+        result := false;
+    END IF;
+    
+    RETURN result;
+END;
+$$ LANGUAGE plpgsql;

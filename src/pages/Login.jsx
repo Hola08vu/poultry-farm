@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { toast } from 'react-toastify'
 import { Users, Mail, Lock, Eye, EyeOff, Loader2 } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 
@@ -9,7 +10,6 @@ function Login() {
   const [isSignUp, setIsSignUp] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
   const [formData, setFormData] = useState({
     email: '',
     password: '',
@@ -18,20 +18,20 @@ function Login() {
   const handleSubmit = async (e) => {
     e.preventDefault()
     setLoading(true)
-    setError('')
 
     try {
       if (isSignUp) {
         const { error } = await signUp(formData.email, formData.password)
         if (error) throw error
-        alert('Account created successfully! Please check your email to verify your account.')
+        toast.success('Account created successfully! Please check your email to verify your account.')
       } else {
         const { error } = await signIn(formData.email, formData.password)
         if (error) throw error
+        toast.success('Welcome back! Successfully signed in.')
         navigate('/')
       }
     } catch (err) {
-      setError(err.message || 'An error occurred')
+      toast.error(err.message || 'An error occurred')
     } finally {
       setLoading(false)
     }
@@ -54,12 +54,6 @@ function Login() {
           <h2 className="text-xl font-semibold text-gray-900 mb-6 text-center">
             {isSignUp ? 'Create Account' : 'Welcome Back'}
           </h2>
-
-          {error && (
-            <div className="bg-red-50 border border-red-200 text-red-800 p-4 rounded-lg mb-6 text-sm">
-              {error}
-            </div>
-          )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
@@ -134,10 +128,7 @@ function Login() {
               {isSignUp ? 'Already have an account?' : "Don't have an account?"}{' '}
               <button
                 type="button"
-                onClick={() => {
-                  setIsSignUp(!isSignUp)
-                  setError('')
-                }}
+                onClick={() => setIsSignUp(!isSignUp)}
                 className="text-farm-green-600 font-medium hover:text-farm-green-700"
               >
                 {isSignUp ? 'Sign In' : 'Create Account'}

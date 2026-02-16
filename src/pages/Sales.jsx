@@ -1,45 +1,49 @@
 import React, { useState, useEffect } from 'react'
-import { ShoppingCart, Trash2, TrendingUp, Scale, Tag, Calculator } from 'lucide-react'
+import { ShoppingCart, Trash2, TrendingUp, Scale, Tag, Calculator, Egg, Package, Check } from 'lucide-react'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../contexts/AuthContext'
+import { toast } from 'react-toastify'
 
 function Sales() {
   const { user } = useAuth()
   const [sales, setSales] = useState([])
-  const [breeds, setBreeds] = useState([])
+  const [batches, setBatches] = useState([])
   const [loading, setLoading] = useState(true)
+  const [step, setStep] = useState(1)
+  const [selectedBatch, setSelectedBatch] = useState(null)
+  
   const [formData, setFormData] = useState({
-    breed_id: '',
+    batch_id: '',
+    type: 'meat',
+    quantity_count: '',
     weight_kg: '',
-    price_per_kg: '',
+    price_per_unit: '',
     date: new Date().toISOString().split('T')[0],
-    notes: '',
   })
-  const [message, setMessage] = useState({ type: '', text: '' })
+  
   const [submitting, setSubmitting] = useState(false)
+  const [deletingId, setDeletingId] = useState(null)
 
   // Auto-calculated total revenue
-  const totalRevenue = (parseFloat(formData.weight_kg) || 0) * (parseFloat(formData.price_per_kg) || 0)
+  const totalRevenue = (parseFloat(formData.quantity_count) || 0) * (parseFloat(formData.price_per_unit) || 0)
 
   useEffect(() => {
-    fetchBreeds()
+    fetchBatches()
     fetchSales()
   }, [])
 
-  const fetchBreeds = async () => {
+  const fetchBatches = async () => {
     try {
       const { data, error } = await supabase
-        .from('breeds')
-        .select('id, name')
+        .from('batches')
+        .select('*')
+        .eq('status', 'active')
         .order('name')
 
       if (error) throw error
-      setBreeds(data || [])
-      if (data && data.length > 0 && !formData.breed_id) {
-        setFormData(prev => ({ ...prev, breed_id: data[0].id }))
-      }
+      setBatches(data || [])
     } catch (error) {
-      console.error('Error fetching breeds:', error)
+      console.error('Error fetching batches:', error)
     }
   }
 
@@ -50,23 +54,33 @@ function Sales() {
         .from('sales')
         .select(`
           *,
-          breed:breeds(name)
+          batch:batches(name, type)
         `)
         .order('date', { ascending: false })
 
       if (error) throw error
-      setSales(data || [])
+
+      const filteredSales = (data || []).filter(sale => !sale.deleted_at)
+      setSales(filteredSales)
     } catch (error) {
       console.error('Error fetching sales:', error)
-      showMessage('error', 'Failed to load sales')
+      toast.error('Failed to load sales')
     } finally {
       setLoading(false)
     }
   }
 
-  const showMessage = (type, text) => {
-    setMessage({ type, text })
-    setTimeout(() => setMessage({ type: '', text: '' }), 3000)
+  const handleBatchSelect = (batch) => {
+    setSelectedBatch(batch)
+    setFormData(prev => ({
+      ...prev,
+      batch_id: batch.id,
+      type: batch.type === 'meat' ? 'meat' : 'eggs',
+      quantity_count: '',
+      weight_kg: '',
+      price_per_unit: '',
+    }))
+    setStep(2)
   }
 
   const handleSubmit = async (e) => {
@@ -78,50 +92,66 @@ function Sales() {
         .from('sales')
         .insert([{
           user_id: user.id,
-          breed_id: formData.breed_id,
-          weight_kg: parseFloat(formData.weight_kg),
-          price_per_kg: parseFloat(formData.price_per_kg),
-          total_revenue: totalRevenue,
+          batch_id: formData.batch_id,
+          type: formData.type,
+          quantity_count: parseInt(formData.quantity_count),
+          weight_kg: formData.weight_kg ? parseFloat(formData.weight_kg) : null,
+          price_per_unit: parseFloat(formData.price_per_unit),
           date: formData.date,
-          notes: formData.notes,
         }])
 
       if (error) throw error
 
-      showMessage('success', 'Sale recorded successfully')
+      toast.success('Sale recorded successfully')
+      
+      // Reset form
+      setStep(1)
+      setSelectedBatch(null)
       setFormData({
-        breed_id: breeds[0]?.id || '',
+        batch_id: '',
+        type: 'meat',
+        quantity_count: '',
         weight_kg: '',
-        price_per_kg: '',
+        price_per_unit: '',
         date: new Date().toISOString().split('T')[0],
-        notes: '',
       })
+      
       fetchSales()
     } catch (error) {
       console.error('Error adding sale:', error)
-      showMessage('error', 'Failed to record sale')
+      toast.error('Failed to record sale')
     } finally {
       setSubmitting(false)
     }
   }
 
-  const handleDelete = async (id) => {
-    if (!confirm('Are you sure you want to delete this sale record?')) {
+  const handleDelete = async (id, saleInfo) => {
+    if (!confirm(`Move "${saleInfo}" to recycle bin?\n\nYou can restore it within 30 days.`)) {
       return
     }
+
+    // Immediately remove from UI
+    setDeletingId(id)
+    setSales(prev => prev.filter(sale => sale.id !== id))
 
     try {
       const { error } = await supabase
         .from('sales')
-        .delete()
+        .update({ deleted_at: new Date().toISOString() })
         .eq('id', id)
 
-      if (error) throw error
-      showMessage('success', 'Sale deleted successfully')
-      fetchSales()
+      if (error) {
+        // If error, restore the item to UI
+        fetchSales()
+        throw error
+      }
+      
+      toast.success(`"${saleInfo}" moved to recycle bin`)
+      setDeletingId(null)
     } catch (error) {
       console.error('Error deleting sale:', error)
-      showMessage('error', 'Failed to delete sale')
+      toast.error('Failed to delete sale')
+      setDeletingId(null)
     }
   }
 
@@ -137,8 +167,31 @@ function Sales() {
     })
   }
 
-  const formatWeight = (weight) => {
-    return `${parseFloat(weight).toFixed(2)} kg`
+  const getTypeIcon = (type) => {
+    switch (type) {
+      case 'meat': return <Scale className="h-5 w-5" />
+      case 'eggs': return <Egg className="h-5 w-5" />
+      case 'manure': return <Package className="h-5 w-5" />
+      default: return <ShoppingCart className="h-5 w-5" />
+    }
+  }
+
+  const getTypeLabel = (type) => {
+    switch (type) {
+      case 'meat': return 'Meat'
+      case 'eggs': return 'Eggs'
+      case 'manure': return 'Manure'
+      default: return type
+    }
+  }
+
+  const getTypeColor = (type) => {
+    switch (type) {
+      case 'meat': return 'bg-red-100 text-red-600'
+      case 'eggs': return 'bg-yellow-100 text-yellow-600'
+      case 'manure': return 'bg-green-100 text-green-600'
+      default: return 'bg-gray-100 text-gray-600'
+    }
   }
 
   return (
@@ -148,13 +201,6 @@ function Sales() {
         <h2 className="text-2xl font-bold text-gray-900">Sales Tracker</h2>
         <p className="text-gray-600 mt-1">Record your poultry sales and track revenue</p>
       </div>
-
-      {/* Success/Error Messages */}
-      {message.text && (
-        <div className={`p-4 rounded-lg ${message.type === 'success' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
-          {message.text}
-        </div>
-      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Add Sale Form */}
@@ -166,124 +212,200 @@ function Sales() {
             </h3>
             
             <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <label htmlFor="breed" className="block text-sm font-medium text-gray-700 mb-1">
-                  Breed *
-                </label>
-                <select
-                  id="breed"
-                  value={formData.breed_id}
-                  onChange={(e) => setFormData({ ...formData, breed_id: e.target.value })}
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-farm-green-500 focus:border-transparent"
-                  required
-                >
-                  <option value="">Select a breed</option>
-                  {breeds.map((breed) => (
-                    <option key={breed.id} value={breed.id}>{breed.name}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label htmlFor="weight" className="block text-sm font-medium text-gray-700 mb-1">
-                  Weight (kg) *
-                </label>
-                <div className="relative">
-                  <Scale className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-400" />
-                  <input
-                    type="number"
-                    id="weight"
-                    value={formData.weight_kg}
-                    onChange={(e) => setFormData({ ...formData, weight_kg: e.target.value })}
-                    className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-farm-green-500 focus:border-transparent"
-                    placeholder="0.00"
-                    min="0"
-                    step="0.01"
-                    required
-                  />
+              {/* Step 1: Select Batch */}
+              {step === 1 && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Step 1: Select Batch *
+                  </label>
+                  {batches.length === 0 ? (
+                    <div className="p-4 bg-gray-50 rounded-lg text-center text-gray-500">
+                      No active batches. Create one first.
+                    </div>
+                  ) : (
+                    <div className="space-y-2 max-h-64 overflow-y-auto">
+                      {batches.map((batch) => (
+                        <button
+                          key={batch.id}
+                          type="button"
+                          onClick={() => handleBatchSelect(batch)}
+                          className="w-full text-left p-3 border border-gray-200 rounded-lg hover:border-farm-green-500 hover:bg-farm-green-50 transition-colors"
+                        >
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <p className="font-medium text-gray-900">{batch.name}</p>
+                              <p className="text-sm text-gray-500">{batch.initial_count} birds</p>
+                            </div>
+                            <span className={`px-2 py-1 rounded-full text-xs font-medium ${
+                              batch.type === 'meat' ? 'bg-red-100 text-red-800' : 'bg-yellow-100 text-yellow-800'
+                            }`}>
+                              {batch.type}
+                            </span>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              </div>
+              )}
 
-              <div>
-                <label htmlFor="price" className="block text-sm font-medium text-gray-700 mb-1">
-                  Price per kg *
-                </label>
-                <div className="relative">
-                  <Tag className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-400" />
-                  <span className="absolute left-10 top-1/2 -translate-y-1/2 text-gray-500">rs</span>
-                  <input
-                    type="number"
-                    id="price"
-                    value={formData.price_per_kg}
-                    onChange={(e) => setFormData({ ...formData, price_per_kg: e.target.value })}
-                    className="w-full pl-14 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-farm-green-500 focus:border-transparent"
-                    placeholder="0.00"
-                    min="0"
-                    step="0.01"
-                    required
-                  />
-                </div>
-              </div>
+              {/* Step 2: Sale Details */}
+              {step === 2 && selectedBatch && (
+                <>
+                  <div className="p-3 bg-farm-green-50 border border-farm-green-200 rounded-lg">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-sm text-gray-600">Selected Batch</p>
+                        <p className="font-medium text-gray-900">{selectedBatch.name}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStep(1)
+                          setSelectedBatch(null)
+                        }}
+                        className="text-sm text-farm-green-600 hover:underline"
+                      >
+                        Change
+                      </button>
+                    </div>
+                  </div>
 
-              {/* Auto-calculated Total Revenue */}
-              <div className="bg-farm-green-50 border border-farm-green-200 rounded-lg p-4">
-                <div className="flex items-center gap-2 mb-1">
-                  <Calculator className="h-4 w-4 text-farm-green-600" />
-                  <span className="text-sm font-medium text-farm-green-800">Total Revenue (Auto-calculated)</span>
-                </div>
-                <p className="text-2xl font-bold text-farm-green-700">
-                  {formatCurrency(totalRevenue)}
-                </p>
-                <p className="text-xs text-farm-green-600 mt-1">
-                  {formData.weight_kg ? formatWeight(formData.weight_kg) : '0 kg'} × rs{formData.price_per_kg || '0.00'}/kg
-                </p>
-              </div>
+                  {/* For Layer Batches - Show Type Selection */}
+                  {selectedBatch.type === 'layer' && (
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-2">
+                        What are you selling? *
+                      </label>
+                      <div className="grid grid-cols-3 gap-2">
+                        {['eggs', 'meat', 'manure'].map((saleType) => (
+                          <button
+                            key={saleType}
+                            type="button"
+                            onClick={() => setFormData({ ...formData, type: saleType })}
+                            className={`p-3 rounded-lg border-2 transition-colors ${
+                              formData.type === saleType
+                                ? 'border-farm-green-500 bg-farm-green-50'
+                                : 'border-gray-200 hover:border-gray-300'
+                            }`}
+                          >
+                            <div className="flex flex-col items-center gap-1">
+                              {saleType === 'eggs' && <Egg className="h-5 w-5 text-yellow-600" />}
+                              {saleType === 'meat' && <Scale className="h-5 w-5 text-red-600" />}
+                              {saleType === 'manure' && <Package className="h-5 w-5 text-green-600" />}
+                              <span className="text-xs capitalize">{saleType}</span>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
-              <div>
-                <label htmlFor="date" className="block text-sm font-medium text-gray-700 mb-1">
-                  Date *
-                </label>
-                <input
-                  type="date"
-                  id="date"
-                  value={formData.date}
-                  onChange={(e) => setFormData({ ...formData, date: e.target.value })}
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-farm-green-500 focus:border-transparent"
-                  required
-                />
-              </div>
+                  <div>
+                    <label htmlFor="quantity" className="block text-sm font-medium text-gray-700 mb-1">
+                      {formData.type === 'eggs' ? 'Quantity (trays/pieces) *' : 'Number of birds *'}
+                    </label>
+                    <input
+                      type="number"
+                      id="quantity"
+                      value={formData.quantity_count}
+                      onChange={(e) => setFormData({ ...formData, quantity_count: e.target.value })}
+                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-farm-green-500 focus:border-transparent"
+                      placeholder={formData.type === 'eggs' ? 'e.g., 10 trays' : 'e.g., 50'}
+                      min="1"
+                      required
+                    />
+                  </div>
 
-              <div>
-                <label htmlFor="notes" className="block text-sm font-medium text-gray-700 mb-1">
-                  Notes
-                </label>
-                <textarea
-                  id="notes"
-                  value={formData.notes}
-                  onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-farm-green-500 focus:border-transparent"
-                  placeholder="Optional notes (buyer, batch info, etc.)..."
-                  rows={2}
-                />
-              </div>
+                  {/* Weight only for meat sales */}
+                  {formData.type === 'meat' && (
+                    <div>
+                      <label htmlFor="weight" className="block text-sm font-medium text-gray-700 mb-1">
+                        Total Weight (kg)
+                      </label>
+                      <div className="relative">
+                        <Scale className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-400" />
+                        <input
+                          type="number"
+                          id="weight"
+                          value={formData.weight_kg}
+                          onChange={(e) => setFormData({ ...formData, weight_kg: e.target.value })}
+                          className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-farm-green-500 focus:border-transparent"
+                          placeholder="0.00"
+                          min="0"
+                          step="0.01"
+                        />
+                      </div>
+                    </div>
+                  )}
 
-              <button
-                type="submit"
-                disabled={submitting || totalRevenue <= 0}
-                className="w-full bg-farm-green-600 text-white py-2 px-4 rounded-lg hover:bg-farm-green-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-              >
-                {submitting ? (
-                  <>
-                    <div className="animate-spin h-4 w-4 border-2 border-white border-t-transparent rounded-full" />
-                    Saving...
-                  </>
-                ) : (
-                  <>
-                    <TrendingUp className="h-4 w-4" />
-                    Record Sale
-                  </>
-                )}
-              </button>
+                  <div>
+                    <label htmlFor="price" className="block text-sm font-medium text-gray-700 mb-1">
+                      {formData.type === 'eggs' ? 'Price per tray/piece *' : formData.type === 'meat' ? 'Price per kg *' : 'Price per unit *'}
+                    </label>
+                    <div className="relative">
+                      <Tag className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-400" />
+                      <span className="absolute left-10 top-1/2 -translate-y-1/2 text-gray-500">rs</span>
+                      <input
+                        type="number"
+                        id="price"
+                        value={formData.price_per_unit}
+                        onChange={(e) => setFormData({ ...formData, price_per_unit: e.target.value })}
+                        className="w-full pl-14 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-farm-green-500 focus:border-transparent"
+                        placeholder="0.00"
+                        min="0"
+                        step="0.01"
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  {/* Auto-calculated Total Revenue */}
+                  {totalRevenue > 0 && (
+                    <div className="bg-farm-green-50 border border-farm-green-200 rounded-lg p-4">
+                      <div className="flex items-center gap-2 mb-1">
+                        <Calculator className="h-4 w-4 text-farm-green-600" />
+                        <span className="text-sm font-medium text-farm-green-800">Total Revenue</span>
+                      </div>
+                      <p className="text-2xl font-bold text-farm-green-700">
+                        {formatCurrency(totalRevenue)}
+                      </p>
+                    </div>
+                  )}
+
+                  <div>
+                    <label htmlFor="date" className="block text-sm font-medium text-gray-700 mb-1">
+                      Date *
+                    </label>
+                    <input
+                      type="date"
+                      id="date"
+                      value={formData.date}
+                      onChange={(e) => setFormData({ ...formData, date: e.target.value })}
+                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-farm-green-500 focus:border-transparent"
+                      required
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={submitting || totalRevenue <= 0}
+                    className="w-full bg-farm-green-600 text-white py-2 px-4 rounded-lg hover:bg-farm-green-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                  >
+                    {submitting ? (
+                      <>
+                        <div className="animate-spin h-4 w-4 border-2 border-white border-t-transparent rounded-full" />
+                        Saving...
+                      </>
+                    ) : (
+                      <>
+                        <Check className="h-4 w-4" />
+                        Record Sale
+                      </>
+                    )}
+                  </button>
+                </>
+              )}
             </form>
           </div>
         </div>
@@ -307,48 +429,63 @@ function Sales() {
               </div>
             ) : (
               <div className="divide-y divide-gray-100">
-                {sales.map((sale) => (
-                  <div key={sale.id} className="p-4 sm:p-6 hover:bg-gray-50 transition-colors">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                      <div className="flex items-start gap-4">
-                        <div className="bg-green-100 p-3 rounded-lg">
-                          <TrendingUp className="h-5 w-5 text-green-600" />
-                        </div>
-                        <div>
-                          <p className="font-semibold text-gray-900">
-                            {sale.breed?.name || 'Unknown Breed'}
-                          </p>
-                          <p className="text-sm text-gray-600">{formatDate(sale.date)}</p>
-                          <div className="flex items-center gap-4 mt-1 text-sm text-gray-500">
-                            <span className="flex items-center gap-1">
-                              <Scale className="h-4 w-4" />
-                              {formatWeight(sale.weight_kg)}
-                            </span>
-                            <span>@ {formatCurrency(sale.price_per_kg)}/kg</span>
+                {sales.map((sale) => {
+                  const isDeleting = deletingId === sale.id
+                  return (
+                    <div 
+                      key={sale.id} 
+                      className={`p-4 sm:p-6 transition-all duration-300 ${
+                        isDeleting ? 'opacity-0 -translate-x-full bg-red-50' : 'hover:bg-gray-50'
+                      }`}
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div className="flex items-start gap-4">
+                          <div className={`p-3 rounded-lg ${getTypeColor(sale.type)}`}>
+                            {getTypeIcon(sale.type)}
                           </div>
-                          {sale.notes && (
-                            <p className="text-sm text-gray-500 mt-2">{sale.notes}</p>
-                          )}
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <p className="font-semibold text-gray-900">
+                                {sale.batch?.name || 'Unknown Batch'}
+                              </p>
+                              <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${getTypeColor(sale.type)}`}>
+                                {getTypeLabel(sale.type)}
+                              </span>
+                            </div>
+                            <p className="text-sm text-gray-600">{formatDate(sale.date)}</p>
+                            <div className="flex items-center gap-4 mt-1 text-sm text-gray-500">
+                              <span>{sale.quantity_count} units</span>
+                              {sale.weight_kg && (
+                                <span>• {sale.weight_kg} kg</span>
+                              )}
+                              <span>• @ {formatCurrency(sale.price_per_unit)}/unit</span>
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                      <div className="flex items-center justify-between sm:justify-end gap-4">
-                        <div className="text-right">
-                          <p className="text-2xl font-bold text-green-600">
-                            {formatCurrency(sale.total_revenue)}
-                          </p>
-                          <p className="text-xs text-gray-500">Total Revenue</p>
+                        <div className="flex items-center justify-between sm:justify-end gap-4">
+                          <div className="text-right">
+                            <p className="text-2xl font-bold text-green-600">
+                              {formatCurrency(sale.total_revenue)}
+                            </p>
+                            <p className="text-xs text-gray-500">Total Revenue</p>
+                          </div>
+                          <button
+                            onClick={() => handleDelete(sale.id, `${sale.type} sale - ${sale.batch?.name || 'Unknown'}`)}
+                            disabled={isDeleting}
+                            className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-50"
+                            title="Delete"
+                          >
+                            {isDeleting ? (
+                              <div className="animate-spin h-4 w-4 border-2 border-red-600 border-t-transparent rounded-full" />
+                            ) : (
+                              <Trash2 className="h-4 w-4" />
+                            )}
+                          </button>
                         </div>
-                        <button
-                          onClick={() => handleDelete(sale.id)}
-                          className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                          title="Delete"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             )}
           </div>
