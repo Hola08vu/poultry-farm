@@ -3,6 +3,7 @@ import { ShoppingCart, Trash2, TrendingUp, Scale, Tag, Calculator, Egg, Package,
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../contexts/AuthContext'
 import { toast } from 'react-toastify'
+import ConfirmModal from '../components/ConfirmModal'
 
 function Sales() {
   const { user } = useAuth()
@@ -23,6 +24,7 @@ function Sales() {
   
   const [submitting, setSubmitting] = useState(false)
   const [deletingId, setDeletingId] = useState(null)
+  const [deleteModal, setDeleteModal] = useState({ isOpen: false, id: null, saleInfo: '' })
 
   // Auto-calculated total revenue
   const totalRevenue = (parseFloat(formData.quantity_count) || 0) * (parseFloat(formData.price_per_unit) || 0)
@@ -38,6 +40,7 @@ function Sales() {
         .from('batches')
         .select('*')
         .eq('status', 'active')
+        .is('deleted_at', null)
         .order('name')
 
       if (error) throw error
@@ -60,7 +63,7 @@ function Sales() {
 
       if (error) throw error
 
-      const filteredSales = (data || []).filter(sale => !sale.deleted_at)
+      const filteredSales = (data || []).filter(sale => !sale.deleted_at && sale.batch)
       setSales(filteredSales)
     } catch (error) {
       console.error('Error fetching sales:', error)
@@ -125,10 +128,13 @@ function Sales() {
     }
   }
 
-  const handleDelete = async (id, saleInfo) => {
-    if (!confirm(`Move "${saleInfo}" to recycle bin?\n\nYou can restore it within 30 days.`)) {
-      return
-    }
+  const openDeleteModal = (id, saleInfo) => {
+    setDeleteModal({ isOpen: true, id, saleInfo })
+  }
+
+  const handleDelete = async () => {
+    const { id, saleInfo } = deleteModal
+    setDeleteModal({ isOpen: false, id: null, saleInfo: '' })
 
     // Immediately remove from UI
     setDeletingId(id)
@@ -156,7 +162,7 @@ function Sales() {
   }
 
   const formatCurrency = (amount) => {
-    return `rs ${amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    return `Rs ${Math.round(amount).toLocaleString('en-IN')}`
   }
 
   const formatDate = (dateString) => {
@@ -470,7 +476,7 @@ function Sales() {
                             <p className="text-xs text-gray-500">Total Revenue</p>
                           </div>
                           <button
-                            onClick={() => handleDelete(sale.id, `${sale.type} sale - ${sale.batch?.name || 'Unknown'}`)}
+                            onClick={() => openDeleteModal(sale.id, `${sale.type} sale - ${sale.batch?.name || 'Unknown'}`)}
                             disabled={isDeleting}
                             className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-50"
                             title="Delete"
@@ -491,6 +497,18 @@ function Sales() {
           </div>
         </div>
       </div>
+
+      {/* Delete Confirmation Modal */}
+      <ConfirmModal
+        isOpen={deleteModal.isOpen}
+        onClose={() => setDeleteModal({ isOpen: false, id: null, saleInfo: '' })}
+        onConfirm={handleDelete}
+        title="Move to Recycle Bin"
+        message={`Are you sure you want to move "${deleteModal.saleInfo}" to the recycle bin?\n\nYou can restore it within 30 days.`}
+        confirmText="Move to Bin"
+        cancelText="Cancel"
+        type="warning"
+      />
     </div>
   )
 }

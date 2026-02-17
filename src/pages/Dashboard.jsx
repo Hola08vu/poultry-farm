@@ -81,7 +81,7 @@ function Dashboard() {
 
       // Combine and sort by date
       const sales = (recentSales || [])
-        .filter(sale => !sale.deleted_at)
+        .filter(sale => !sale.deleted_at && sale.batch)
         .map(sale => ({
           ...sale,
           type: 'sale',
@@ -90,7 +90,7 @@ function Dashboard() {
         }))
 
       const expenses = (recentExpenses || [])
-        .filter(exp => !exp.deleted_at)
+        .filter(exp => !exp.deleted_at && exp.batch)
         .map(expense => ({
         ...expense,
         type: 'expense',
@@ -109,7 +109,7 @@ function Dashboard() {
   }
 
   const formatCurrency = (amount) => {
-    return `rs ${amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    return `Rs ${Math.round(amount).toLocaleString('en-IN')}`
   }
 
   const formatDate = (dateString) => {
@@ -217,8 +217,8 @@ function Dashboard() {
       {batchSummaries.filter(s => s.status === 'active').length > 0 && (
         <div className="bg-white rounded-xl shadow-sm border border-gray-100">
           <div className="p-6 border-b border-gray-100">
-            <h3 className="text-lg font-semibold text-gray-900">Active Batches Performance</h3>
-            <p className="text-sm text-gray-600 mt-1">Current profit/loss by batch</p>
+            <h3 className="text-lg font-semibold text-gray-900">Active Batches Breakdown</h3>
+            <p className="text-sm text-gray-600 mt-1">Revenue, Expenses & Profit by Batch</p>
           </div>
           <div className="divide-y divide-gray-100">
             {batchSummaries
@@ -226,29 +226,39 @@ function Dashboard() {
               .map((batch) => {
                 const isProfitable = (batch.net_profit || 0) >= 0
                 return (
-                  <div key={batch.batch_id} className="p-4 flex items-center justify-between hover:bg-gray-50 transition-colors">
-                    <div className="flex items-center gap-4">
-                      <div className={`p-2 rounded-lg ${batch.type === 'meat' ? 'bg-red-100' : 'bg-yellow-100'}`}>
-                        {batch.type === 'meat' ? (
-                          <Drumstick className="h-5 w-5 text-red-600" />
-                        ) : (
-                          <Egg className="h-5 w-5 text-yellow-600" />
-                        )}
+                  <div key={batch.batch_id} className="p-4 hover:bg-gray-50 transition-colors">
+                    <div className="flex items-center justify-between mb-3">
+                      <div className="flex items-center gap-3">
+                        <div className={`p-2 rounded-lg ${batch.type === 'meat' ? 'bg-red-100' : 'bg-yellow-100'}`}>
+                          {batch.type === 'meat' ? (
+                            <Drumstick className="h-5 w-5 text-red-600" />
+                          ) : (
+                            <Egg className="h-5 w-5 text-yellow-600" />
+                          )}
+                        </div>
+                        <div>
+                          <p className="font-medium text-gray-900">{batch.name}</p>
+                          <p className="text-sm text-gray-500">
+                            {batch.initial_count} birds • {batch.type}
+                          </p>
+                        </div>
                       </div>
-                      <div>
-                        <p className="font-medium text-gray-900">{batch.name}</p>
-                        <p className="text-sm text-gray-500">
-                          {batch.initial_count} birds • {batch.type}
+                      <div className={`text-right px-3 py-1 rounded-full ${isProfitable ? 'bg-green-100' : 'bg-red-100'}`}>
+                        <p className={`font-semibold ${isProfitable ? 'text-green-600' : 'text-red-600'}`}>
+                          {isProfitable ? '+' : ''}{formatCurrency(batch.net_profit || 0)}
                         </p>
+                        <p className="text-xs text-gray-600">Net Profit</p>
                       </div>
                     </div>
-                    <div className="text-right">
-                      <p className={`font-semibold ${isProfitable ? 'text-green-600' : 'text-red-600'}`}>
-                        {isProfitable ? '+' : ''}{formatCurrency(batch.net_profit || 0)}
-                      </p>
-                      <p className="text-xs text-gray-500">
-                        Spent: {formatCurrency(batch.total_expenses || 0)}
-                      </p>
+                    <div className="grid grid-cols-2 gap-4 pl-11">
+                      <div className="bg-green-50 rounded-lg p-2">
+                        <p className="text-xs text-green-600">Revenue (Sales)</p>
+                        <p className="font-semibold text-green-700">{formatCurrency(batch.total_sales || 0)}</p>
+                      </div>
+                      <div className="bg-red-50 rounded-lg p-2">
+                        <p className="text-xs text-red-600">Expenses</p>
+                        <p className="font-semibold text-red-700">{formatCurrency(batch.total_expenses || 0)}</p>
+                      </div>
                     </div>
                   </div>
                 )

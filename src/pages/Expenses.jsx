@@ -3,6 +3,7 @@ import { toast } from 'react-toastify'
 import { DollarSign, Trash2, Filter, Package, Stethoscope, Zap, MoreHorizontal, Check, Hash, Type, Calculator } from 'lucide-react'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../contexts/AuthContext'
+import ConfirmModal from '../components/ConfirmModal'
 
 const EXPENSE_CATEGORIES = [
   { value: 'feed', label: 'Feed', icon: Package, color: 'bg-amber-100 text-amber-600' },
@@ -38,6 +39,7 @@ function Expenses() {
   })
   const [submitting, setSubmitting] = useState(false)
   const [deletingId, setDeletingId] = useState(null)
+  const [deleteModal, setDeleteModal] = useState({ isOpen: false, id: null, itemName: '' })
 
   // Auto-calculate total amount
   const calculatedAmount = (parseFloat(formData.quantity) || 0) * (parseFloat(formData.price_per_unit) || 0)
@@ -57,6 +59,7 @@ function Expenses() {
         .from('batches')
         .select('id, name, type')
         .eq('status', 'active')
+        .is('deleted_at', null)
         .order('name')
 
       if (error) throw error
@@ -85,7 +88,7 @@ function Expenses() {
 
       if (error) throw error
       
-      const filteredExpenses = (data || []).filter(exp => !exp.deleted_at)
+      const filteredExpenses = (data || []).filter(exp => !exp.deleted_at && exp.batch)
       setExpenses(filteredExpenses)
     } catch (error) {
       console.error('Error fetching expenses:', error)
@@ -153,10 +156,13 @@ function Expenses() {
     }
   }
 
-  const handleDelete = async (id, itemName) => {
-    if (!confirm(`Move "${itemName}" to recycle bin?\n\nYou can restore it within 30 days.`)) {
-      return
-    }
+  const openDeleteModal = (id, itemName) => {
+    setDeleteModal({ isOpen: true, id, itemName })
+  }
+
+  const handleDelete = async () => {
+    const { id, itemName } = deleteModal
+    setDeleteModal({ isOpen: false, id: null, itemName: '' })
 
     // Immediately remove from UI
     setDeletingId(id)
@@ -184,7 +190,7 @@ function Expenses() {
   }
 
   const formatCurrency = (amount) => {
-    return `rs ${amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    return `Rs ${Math.round(amount).toLocaleString('en-IN')}`
   }
 
   const formatDate = (dateString) => {
@@ -289,7 +295,7 @@ function Expenses() {
                   >
                     {FEED_TYPES.map((feed) => (
                       <option key={feed.value} value={feed.value}>
-                        {feed.label} {feed.defaultPrice ? `(Rs ${feed.defaultPrice}/${formData.unit_type})` : ''}
+                        {feed.label} {feed.defaultPrice ? `(Rs ${Math.round(feed.defaultPrice).toLocaleString('en-IN')}/${formData.unit_type})` : ''}
                       </option>
                     ))}
                   </select>
@@ -366,7 +372,7 @@ function Expenses() {
                     {formatCurrency(calculatedAmount)}
                   </p>
                   <p className="text-xs text-farm-green-600">
-                    {formData.quantity} {formData.unit_type} × Rs {formData.price_per_unit}/{formData.unit_type}
+                    {formData.quantity} {formData.unit_type} × Rs {Math.round(parseFloat(formData.price_per_unit || 0)).toLocaleString('en-IN')}/{formData.unit_type}
                   </p>
                 </div>
               )}
@@ -519,7 +525,7 @@ function Expenses() {
                           -{formatCurrency(expense.amount)}
                         </span>
                         <button
-                          onClick={() => handleDelete(expense.id, expense.item_name)}
+                          onClick={() => openDeleteModal(expense.id, expense.item_name)}
                           disabled={isDeleting}
                           className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-50"
                           title="Delete"
@@ -539,6 +545,18 @@ function Expenses() {
           </div>
         </div>
       </div>
+
+      {/* Delete Confirmation Modal */}
+      <ConfirmModal
+        isOpen={deleteModal.isOpen}
+        onClose={() => setDeleteModal({ isOpen: false, id: null, itemName: '' })}
+        onConfirm={handleDelete}
+        title="Move to Recycle Bin"
+        message={`Are you sure you want to move "${deleteModal.itemName}" to the recycle bin?\n\nYou can restore it within 30 days.`}
+        confirmText="Move to Bin"
+        cancelText="Cancel"
+        type="warning"
+      />
     </div>
   )
 }

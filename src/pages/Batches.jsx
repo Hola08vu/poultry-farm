@@ -3,6 +3,7 @@ import { toast } from 'react-toastify'
 import { Plus, Edit2, Trash2, X, Users, Archive, RotateCcw, Check, Egg, Drumstick } from 'lucide-react'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../contexts/AuthContext'
+import ConfirmModal from '../components/ConfirmModal'
 
 function Batches() {
   const { user } = useAuth()
@@ -18,6 +19,8 @@ function Batches() {
     initial_count: '',
   })
   const [filterStatus, setFilterStatus] = useState('all')
+  const [archiveModal, setArchiveModal] = useState({ isOpen: false, id: null, currentStatus: null })
+  const [deleteModal, setDeleteModal] = useState({ isOpen: false, id: null })
 
   useEffect(() => {
     fetchBatches()
@@ -30,6 +33,7 @@ function Batches() {
       let query = supabase
         .from('batches')
         .select('*')
+        .is('deleted_at', null)
         .order('created_at', { ascending: false })
 
       if (filterStatus !== 'all') {
@@ -141,13 +145,16 @@ function Batches() {
     }
   }
 
-  const handleArchive = async (id, currentStatus) => {
+  const openArchiveModal = (id, currentStatus) => {
+    setArchiveModal({ isOpen: true, id, currentStatus })
+  }
+
+  const handleArchive = async () => {
+    const { id, currentStatus } = archiveModal
     const newStatus = currentStatus === 'active' ? 'completed' : 'active'
     const action = currentStatus === 'active' ? 'archive' : 'reactivate'
     
-    if (!confirm(`Are you sure you want to ${action} this batch?`)) {
-      return
-    }
+    setArchiveModal({ isOpen: false, id: null, currentStatus: null })
 
     try {
       const { error } = await supabase
@@ -164,19 +171,22 @@ function Batches() {
     }
   }
 
-  const handleDelete = async (id) => {
-    if (!confirm('Are you sure you want to delete this batch? This will also delete all associated expenses and sales.')) {
-      return
-    }
+  const openDeleteModal = (id) => {
+    setDeleteModal({ isOpen: true, id })
+  }
+
+  const handleDelete = async () => {
+    const { id } = deleteModal
+    setDeleteModal({ isOpen: false, id: null })
 
     try {
       const { error } = await supabase
         .from('batches')
-        .delete()
+        .update({ deleted_at: new Date().toISOString() })
         .eq('id', id)
 
       if (error) throw error
-      toast.success('Batch deleted successfully')
+      toast.success('Batch moved to recycle bin')
       fetchBatches()
       fetchBatchSummaries()
     } catch (error) {
@@ -186,8 +196,8 @@ function Batches() {
   }
 
   const formatCurrency = (amount) => {
-    if (!amount) return 'rs 0.00'
-    return `rs ${amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    if (!amount) return 'Rs 0'
+    return `Rs ${Math.round(amount).toLocaleString('en-IN')}`
   }
 
   const formatDate = (dateString) => {
@@ -287,7 +297,7 @@ function Batches() {
                   </div>
                   <div className="flex gap-1">
                     <button
-                      onClick={() => handleArchive(batch.id, batch.status)}
+                      onClick={() => openArchiveModal(batch.id, batch.status)}
                       className={`p-2 rounded-lg transition-colors ${
                         batch.status === 'active' 
                           ? 'text-gray-600 hover:text-yellow-600 hover:bg-yellow-50' 
@@ -309,7 +319,7 @@ function Batches() {
                       <Edit2 className="h-4 w-4" />
                     </button>
                     <button
-                      onClick={() => handleDelete(batch.id)}
+                      onClick={() => openDeleteModal(batch.id)}
                       className="p-2 text-gray-600 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
                       title="Delete"
                     >
@@ -483,6 +493,32 @@ function Batches() {
           </div>
         </div>
       )}
+
+      {/* Archive/Reactivate Confirmation Modal */}
+      <ConfirmModal
+        isOpen={archiveModal.isOpen}
+        onClose={() => setArchiveModal({ isOpen: false, id: null, currentStatus: null })}
+        onConfirm={handleArchive}
+        title={archiveModal.currentStatus === 'active' ? 'Archive Batch' : 'Reactivate Batch'}
+        message={archiveModal.currentStatus === 'active' 
+          ? "Are you sure you want to archive this batch?\n\nArchived batches will be hidden from the main list but can be reactivated later."
+          : "Are you sure you want to reactivate this batch?\n\nIt will be moved back to the active batches list."}
+        confirmText={archiveModal.currentStatus === 'active' ? 'Archive' : 'Reactivate'}
+        cancelText="Cancel"
+        type="info"
+      />
+
+      {/* Delete Batch Confirmation Modal */}
+      <ConfirmModal
+        isOpen={deleteModal.isOpen}
+        onClose={() => setDeleteModal({ isOpen: false, id: null })}
+        onConfirm={handleDelete}
+        title="Move Batch to Recycle Bin"
+        message="Are you sure you want to move this batch to the recycle bin?\n\nYou can restore it within 30 days. All associated expenses and sales will also be moved to the recycle bin."
+        confirmText="Move to Bin"
+        cancelText="Cancel"
+        type="warning"
+      />
     </div>
   )
 }

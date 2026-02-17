@@ -24,7 +24,8 @@ CREATE TABLE public.batches (
     start_date date NOT NULL,
     initial_count integer NOT NULL CHECK (initial_count > 0),
     created_at timestamptz DEFAULT NOW(),
-    updated_at timestamptz DEFAULT NOW()
+    updated_at timestamptz DEFAULT NOW(),
+    deleted_at timestamptz DEFAULT NULL
 );
 
 -- Expenses Table
@@ -66,6 +67,7 @@ CREATE TABLE public.sales (
 CREATE INDEX idx_batches_user_id ON public.batches(user_id);
 CREATE INDEX idx_batches_status ON public.batches(status);
 CREATE INDEX idx_batches_user_status ON public.batches(user_id, status);
+CREATE INDEX idx_batches_deleted_at ON public.batches(deleted_at) WHERE deleted_at IS NULL;
 
 CREATE INDEX idx_expenses_user_id ON public.expenses(user_id);
 CREATE INDEX idx_expenses_batch_id ON public.expenses(batch_id);
@@ -93,7 +95,10 @@ ALTER TABLE public.sales ENABLE ROW LEVEL SECURITY;
 
 -- Batches Policies
 CREATE POLICY "Users can view their own batches" ON public.batches
-    FOR SELECT USING (auth.uid() = user_id);
+    FOR SELECT USING (auth.uid() = user_id AND deleted_at IS NULL);
+
+CREATE POLICY "Users can view their own deleted batches" ON public.batches
+    FOR SELECT USING (auth.uid() = user_id AND deleted_at IS NOT NULL);
 
 CREATE POLICY "Users can insert their own batches" ON public.batches
     FOR INSERT WITH CHECK (auth.uid() = user_id);
@@ -101,7 +106,10 @@ CREATE POLICY "Users can insert their own batches" ON public.batches
 CREATE POLICY "Users can update their own batches" ON public.batches
     FOR UPDATE USING (auth.uid() = user_id);
 
-CREATE POLICY "Users can delete their own batches" ON public.batches
+CREATE POLICY "Users can soft delete their own batches" ON public.batches
+    FOR UPDATE USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+
+CREATE POLICY "Users can permanently delete their own batches" ON public.batches
     FOR DELETE USING (auth.uid() = user_id);
 
 -- Expenses Policies
@@ -120,6 +128,9 @@ CREATE POLICY "Users can update their own expenses" ON public.expenses
 CREATE POLICY "Users can soft delete their own expenses" ON public.expenses
     FOR UPDATE USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
 
+CREATE POLICY "Users can permanently delete their own expenses" ON public.expenses
+    FOR DELETE USING (auth.uid() = user_id);
+
 -- Sales Policies
 CREATE POLICY "Users can view their own sales" ON public.sales
     FOR SELECT USING (auth.uid() = user_id AND deleted_at IS NULL);
@@ -135,6 +146,9 @@ CREATE POLICY "Users can update their own sales" ON public.sales
 
 CREATE POLICY "Users can soft delete their own sales" ON public.sales
     FOR UPDATE USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+
+CREATE POLICY "Users can permanently delete their own sales" ON public.sales
+    FOR DELETE USING (auth.uid() = user_id);
 
 -- ============================================
 -- STEP 6: CREATE TRIGGER FUNCTION FOR UPDATED_AT
@@ -181,7 +195,8 @@ LEFT JOIN (
     FROM public.sales
     WHERE deleted_at IS NULL
     GROUP BY batch_id
-) s ON b.id = s.batch_id;
+) s ON b.id = s.batch_id
+WHERE b.deleted_at IS NULL;
 
 -- View for sales breakdown by type (excludes deleted)
 CREATE OR REPLACE VIEW public.sales_by_type AS
@@ -228,6 +243,21 @@ FROM public.sales s
 LEFT JOIN public.batches b ON s.batch_id = b.id
 WHERE s.deleted_at IS NOT NULL;
 
+-- View for deleted batches (Recycle Bin)
+CREATE OR REPLACE VIEW public.deleted_batches AS
+SELECT 
+    b.*,
+    CASE 
+        WHEN b.deleted_at < NOW() - INTERVAL '30 days' THEN true 
+        ELSE false 
+    END AS can_permanently_delete,
+    CASE 
+        WHEN b.deleted_at < NOW() - INTERVAL '30 days' THEN 0
+        ELSE EXTRACT(EPOCH FROM (b.deleted_at + INTERVAL '30 days' - NOW())) / 86400
+    END AS days_remaining
+FROM public.batches b
+WHERE b.deleted_at IS NOT NULL;
+
 -- ============================================
 -- STEP 8: GRANT PERMISSIONS
 -- ============================================
@@ -238,6 +268,7 @@ GRANT ALL ON public.batch_summary TO authenticated;
 GRANT ALL ON public.sales_by_type TO authenticated;
 GRANT ALL ON public.deleted_expenses TO authenticated;
 GRANT ALL ON public.deleted_sales TO authenticated;
+GRANT ALL ON public.deleted_batches TO authenticated;
 
 -- Enable realtime for all tables
 ALTER PUBLICATION supabase_realtime ADD TABLE public.batches;
@@ -259,6 +290,11 @@ BEGIN
     DELETE FROM public.sales 
     WHERE deleted_at IS NOT NULL 
     AND deleted_at < NOW() - INTERVAL '30 days';
+    
+    -- Permanently delete batches older than 30 days
+    DELETE FROM public.batches 
+    WHERE deleted_at IS NOT NULL 
+    AND deleted_at < NOW() - INTERVAL '30 days';
 END;
 $$ LANGUAGE plpgsql;
 
@@ -277,6 +313,11 @@ BEGIN
         result := FOUND;
     ELSIF table_name = 'sales' THEN
         UPDATE public.sales 
+        SET deleted_at = NULL 
+        WHERE id = item_id AND deleted_at IS NOT NULL;
+        result := FOUND;
+    ELSIF table_name = 'batches' THEN
+        UPDATE public.batches 
         SET deleted_at = NULL 
         WHERE id = item_id AND deleted_at IS NOT NULL;
         result := FOUND;

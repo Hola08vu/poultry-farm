@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react'
-import { Trash2, RotateCcw, AlertTriangle, Package, Stethoscope, Zap, MoreHorizontal, ShoppingCart, Scale, Egg, X } from 'lucide-react'
+import { Trash2, RotateCcw, AlertTriangle, Package, Stethoscope, Zap, MoreHorizontal, ShoppingCart, Scale, Egg, Drumstick } from 'lucide-react'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../contexts/AuthContext'
 import { toast } from 'react-toastify'
 import { useLocation } from 'react-router-dom'
+import ConfirmModal from '../components/ConfirmModal'
 
 const EXPENSE_CATEGORIES = [
   { value: 'feed', label: 'Feed', icon: Package, color: 'bg-amber-100 text-amber-600' },
@@ -17,35 +18,63 @@ function RecycleBin() {
   const location = useLocation()
   const [deletedExpenses, setDeletedExpenses] = useState([])
   const [deletedSales, setDeletedSales] = useState([])
+  const [deletedBatches, setDeletedBatches] = useState([])
   const [loading, setLoading] = useState(true)
   const [activeTab, setActiveTab] = useState('expenses')
   const [processingId, setProcessingId] = useState(null)
   const [processingAction, setProcessingAction] = useState(null)
+  const [restoreModal, setRestoreModal] = useState({ isOpen: false, table: null, id: null, itemName: '' })
+  const [deleteModal, setDeleteModal] = useState({ isOpen: false, table: null, id: null, itemName: '' })
 
   useEffect(() => {
-    fetchDeletedItems()
-  }, [location.key])
+    if (user) {
+      fetchDeletedItems()
+    }
+  }, [location.key, user])
 
   const fetchDeletedItems = async () => {
+    if (!user) return
+    
     setLoading(true)
     try {
-      // Fetch deleted expenses
+      // Fetch deleted expenses for current user
       const { data: expensesData, error: expensesError } = await supabase
         .from('deleted_expenses')
         .select('*')
+        .eq('user_id', user.id)
         .order('deleted_at', { ascending: false })
 
-      if (expensesError) throw expensesError
+      if (expensesError) {
+        console.error('Expenses fetch error:', expensesError)
+        throw expensesError
+      }
       setDeletedExpenses(expensesData || [])
 
-      // Fetch deleted sales
+      // Fetch deleted sales for current user
       const { data: salesData, error: salesError } = await supabase
         .from('deleted_sales')
         .select('*')
+        .eq('user_id', user.id)
         .order('deleted_at', { ascending: false })
 
-      if (salesError) throw salesError
+      if (salesError) {
+        console.error('Sales fetch error:', salesError)
+        throw salesError
+      }
       setDeletedSales(salesData || [])
+
+      // Fetch deleted batches for current user
+      const { data: batchesData, error: batchesError } = await supabase
+        .from('deleted_batches')
+        .select('*')
+        .eq('user_id', user.id)
+        .order('deleted_at', { ascending: false })
+
+      if (batchesError) {
+        console.error('Batches fetch error:', batchesError)
+        throw batchesError
+      }
+      setDeletedBatches(batchesData || [])
     } catch (error) {
       console.error('Error fetching deleted items:', error)
       toast.error('Failed to load deleted items')
@@ -54,10 +83,13 @@ function RecycleBin() {
     }
   }
 
-  const handleRestore = async (table, id, itemName) => {
-    if (!confirm(`Restore "${itemName}"?\n\nIt will be moved back to the main list.`)) {
-      return
-    }
+  const openRestoreModal = (table, id, itemName) => {
+    setRestoreModal({ isOpen: true, table, id, itemName })
+  }
+
+  const handleRestore = async () => {
+    const { table, id, itemName } = restoreModal
+    setRestoreModal({ isOpen: false, table: null, id: null, itemName: '' })
 
     // Immediately remove from UI
     setProcessingId(id)
@@ -65,8 +97,10 @@ function RecycleBin() {
     
     if (table === 'expenses') {
       setDeletedExpenses(prev => prev.filter(item => item.id !== id))
-    } else {
+    } else if (table === 'sales') {
       setDeletedSales(prev => prev.filter(item => item.id !== id))
+    } else if (table === 'batches') {
+      setDeletedBatches(prev => prev.filter(item => item.id !== id))
     }
 
     try {
@@ -98,15 +132,13 @@ function RecycleBin() {
     }
   }
 
-  const handlePermanentDelete = async (table, id, itemName) => {
-    if (!confirm(`⚠️ WARNING: This will PERMANENTLY DELETE "${itemName}".\n\nThis action cannot be undone and the item cannot be recovered.\n\nAre you absolutely sure?`)) {
-      return
-    }
+  const openDeleteModal = (table, id, itemName) => {
+    setDeleteModal({ isOpen: true, table, id, itemName })
+  }
 
-    // Double confirmation for safety
-    if (!confirm('🔴 FINAL WARNING: This deletion is permanent. Click OK to confirm deletion.')) {
-      return
-    }
+  const handlePermanentDelete = async () => {
+    const { table, id, itemName } = deleteModal
+    setDeleteModal({ isOpen: false, table: null, id: null, itemName: '' })
 
     // Immediately remove from UI
     setProcessingId(id)
@@ -114,8 +146,10 @@ function RecycleBin() {
     
     if (table === 'expenses') {
       setDeletedExpenses(prev => prev.filter(item => item.id !== id))
-    } else {
+    } else if (table === 'sales') {
       setDeletedSales(prev => prev.filter(item => item.id !== id))
+    } else if (table === 'batches') {
+      setDeletedBatches(prev => prev.filter(item => item.id !== id))
     }
 
     try {
@@ -142,7 +176,7 @@ function RecycleBin() {
   }
 
   const formatCurrency = (amount) => {
-    return `rs ${amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    return `Rs ${Math.round(amount).toLocaleString('en-IN')}`
   }
 
   const formatDate = (dateString) => {
@@ -239,168 +273,279 @@ function RecycleBin() {
         >
           Sales ({deletedSales.length})
         </button>
+        <button
+          onClick={() => setActiveTab('batches')}
+          className={`px-4 py-2 font-medium transition-colors ${
+            activeTab === 'batches'
+              ? 'text-farm-green-600 border-b-2 border-farm-green-600'
+              : 'text-gray-600 hover:text-gray-900'
+          }`}
+        >
+          Batches ({deletedBatches.length})
+        </button>
       </div>
 
       {/* Content */}
-      {loading ? (
-        <div className="flex items-center justify-center h-64">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-farm-green-600"></div>
-        </div>
-      ) : activeTab === 'expenses' ? (
-        deletedExpenses.length === 0 ? (
-          <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-12 text-center">
-            <Trash2 className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-            <h3 className="text-lg font-medium text-gray-900 mb-2">No deleted expenses</h3>
-            <p className="text-gray-600">Deleted expenses will appear here. You can restore or permanently delete them.</p>
-          </div>
-        ) : (
-          <div className="bg-white rounded-xl shadow-sm border border-gray-100 divide-y divide-gray-100">
-            {deletedExpenses.map((expense) => {
-              const Icon = getCategoryIcon(expense.category)
-              const isProcessing = processingId === expense.id
-              const animationClass = isProcessing 
-                ? processingAction === 'restore' 
-                  ? 'opacity-0 translate-x-full bg-green-50' 
-                  : 'opacity-0 -translate-x-full bg-red-50'
-                : ''
-              return (
-                <div key={expense.id} className={`p-4 flex items-center justify-between transition-all duration-300 ${isProcessing ? animationClass : 'hover:bg-gray-50'}`}>
-                  <div className="flex items-center gap-4">
-                    <div className={`p-2 rounded-lg ${getCategoryColor(expense.category)}`}>
-                      <Icon className="h-5 w-5" />
-                    </div>
-                    <div>
-                      <p className="font-medium text-gray-900">
-                        {expense.item_name}
-                        {expense.feed_type && (
-                          <span className="text-amber-600 font-semibold ml-1">({expense.feed_type})</span>
-                        )}
-                        <span className="text-gray-500 font-normal text-sm"> ({getCategoryLabel(expense.category)})</span>
-                      </p>
-                      <p className="text-sm text-gray-600">
-                        {expense.batch_name && <span className="font-medium">{expense.batch_name}</span>}
-                        <span className="mx-1">•</span>
-                        Deleted {formatDate(expense.deleted_at)}
-                      </p>
-                      {expense.quantity && expense.price_per_unit && (
-                        <p className="text-xs text-gray-500 mt-1">
-                          {expense.quantity} {expense.unit_type || 'units'} × {formatCurrency(expense.price_per_unit)}/{expense.unit_type || 'unit'}
-                        </p>
-                      )}
-                      <p className={`text-xs mt-1 ${expense.days_remaining > 0 ? 'text-amber-600' : 'text-green-600'}`}>
-                        {formatDaysRemaining(expense.days_remaining)}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <span className="font-semibold text-red-600">
-                      -{formatCurrency(expense.amount)}
-                    </span>
-                    <button
-                      onClick={() => handleRestore('expenses', expense.id, expense.item_name)}
-                      disabled={isProcessing}
-                      className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors disabled:opacity-50"
-                      title="Restore"
-                    >
-                      {isProcessing && processingAction === 'restore' ? (
-                        <div className="animate-spin h-4 w-4 border-2 border-blue-600 border-t-transparent rounded-full" />
-                      ) : (
-                        <RotateCcw className="h-4 w-4" />
-                      )}
-                    </button>
-                    <button
-                      onClick={() => handlePermanentDelete('expenses', expense.id, expense.item_name)}
-                      disabled={isProcessing}
-                      className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-50"
-                      title="Delete Permanently"
-                    >
-                      {isProcessing && processingAction === 'delete' ? (
-                        <div className="animate-spin h-4 w-4 border-2 border-red-600 border-t-transparent rounded-full" />
-                      ) : (
-                        <X className="h-4 w-4" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        )
-      ) : (
-        deletedSales.length === 0 ? (
-          <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-12 text-center">
-            <Trash2 className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-            <h3 className="text-lg font-medium text-gray-900 mb-2">No deleted sales</h3>
-            <p className="text-gray-600">Deleted sales will appear here. You can restore or permanently delete them.</p>
-          </div>
-        ) : (
-          <div className="bg-white rounded-xl shadow-sm border border-gray-100 divide-y divide-gray-100">
-            {deletedSales.map((sale) => {
-              const isProcessing = processingId === sale.id
-              const animationClass = isProcessing 
-                ? processingAction === 'restore' 
-                  ? 'opacity-0 translate-x-full bg-green-50' 
-                  : 'opacity-0 -translate-x-full bg-red-50'
-                : ''
-              return (
-                <div key={sale.id} className={`p-4 flex items-center justify-between transition-all duration-300 ${isProcessing ? animationClass : 'hover:bg-gray-50'}`}>
-                  <div className="flex items-center gap-4">
-                    <div className={`p-2 rounded-lg ${getSaleTypeColor(sale.type)}`}>
-                      {getSaleTypeIcon(sale.type)}
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <p className="font-semibold text-gray-900">{sale.batch_name || 'Unknown Batch'}</p>
-                        <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${getSaleTypeColor(sale.type)}`}>
-                          {sale.type}
-                        </span>
+      {(() => {
+        if (loading) {
+          return (
+            <div className="flex items-center justify-center h-64">
+              <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-farm-green-600"></div>
+            </div>
+          )
+        }
+
+        switch (activeTab) {
+          case 'expenses':
+            return deletedExpenses.length === 0 ? (
+              <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-8 sm:p-12 text-center">
+                <Trash2 className="h-10 w-10 sm:h-12 sm:w-12 text-gray-400 mx-auto mb-3 sm:mb-4" />
+                <h3 className="text-base sm:text-lg font-medium text-gray-900 mb-2">No deleted expenses</h3>
+                <p className="text-sm sm:text-base text-gray-600">Deleted expenses will appear here. You can restore or permanently delete them.</p>
+              </div>
+            ) : (
+              <div className="bg-white rounded-xl shadow-sm border border-gray-100 divide-y divide-gray-100">
+                {deletedExpenses.map((expense) => {
+                  const Icon = getCategoryIcon(expense.category)
+                  const isProcessing = processingId === expense.id
+                  const animationClass = isProcessing 
+                    ? processingAction === 'restore' 
+                      ? 'opacity-0 translate-x-full bg-green-50' 
+                      : 'opacity-0 -translate-x-full bg-red-50'
+                    : ''
+                  return (
+                    <div key={expense.id} className={`p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 transition-all duration-300 ${isProcessing ? animationClass : 'hover:bg-gray-50'}`}>
+                      <div className="flex items-start gap-3">
+                        <div className={`p-2 rounded-lg ${getCategoryColor(expense.category)} flex-shrink-0`}>
+                          <Icon className="h-5 w-5" />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="font-medium text-gray-900 text-sm sm:text-base">
+                            {expense.item_name}
+                            {expense.feed_type && (
+                              <span className="text-amber-600 font-semibold ml-1">({expense.feed_type})</span>
+                            )}
+                            <span className="text-gray-500 font-normal text-xs sm:text-sm"> ({getCategoryLabel(expense.category)})</span>
+                          </p>
+                          <p className="text-xs sm:text-sm text-gray-600">
+                            {expense.batch_name && <span className="font-medium">{expense.batch_name}</span>}
+                            <span className="mx-1">•</span>
+                            Deleted {formatDate(expense.deleted_at)}
+                          </p>
+                          {expense.quantity && expense.price_per_unit && (
+                            <p className="text-xs text-gray-500 mt-1">
+                              {expense.quantity} {expense.unit_type || 'units'} × {formatCurrency(expense.price_per_unit)}/{expense.unit_type || 'unit'}
+                            </p>
+                          )}
+                          <p className={`text-xs mt-1 ${expense.days_remaining > 0 ? 'text-amber-600' : 'text-green-600'}`}>
+                            {formatDaysRemaining(expense.days_remaining)}
+                          </p>
+                        </div>
                       </div>
-                      <p className="text-sm text-gray-600">
-                        {sale.quantity_count} units
-                        {sale.weight_kg && <span> • {sale.weight_kg} kg</span>}
-                        <span className="mx-1">•</span>
-                        Deleted {formatDate(sale.deleted_at)}
-                      </p>
-                      <p className={`text-xs mt-1 ${sale.days_remaining > 0 ? 'text-amber-600' : 'text-green-600'}`}>
-                        {formatDaysRemaining(sale.days_remaining)}
-                      </p>
+                      <div className="flex items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-0 border-t sm:border-0 border-gray-100">
+                        <span className="font-semibold text-red-600">
+                          -{formatCurrency(expense.amount)}
+                        </span>
+                        <button
+                          onClick={() => openRestoreModal('expenses', expense.id, expense.item_name)}
+                          disabled={isProcessing}
+                          className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors disabled:opacity-50"
+                          title="Restore"
+                        >
+                          {isProcessing && processingAction === 'restore' ? (
+                            <div className="animate-spin h-4 w-4 border-2 border-blue-600 border-t-transparent rounded-full" />
+                          ) : (
+                            <RotateCcw className="h-4 w-4" />
+                          )}
+                        </button>
+                        <button
+                          onClick={() => openDeleteModal('expenses', expense.id, expense.item_name)}
+                          disabled={isProcessing}
+                          className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-50"
+                          title="Delete Permanently"
+                        >
+                          {isProcessing && processingAction === 'delete' ? (
+                            <div className="animate-spin h-4 w-4 border-2 border-red-600 border-t-transparent rounded-full" />
+                          ) : (
+                            <Trash2 className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                  <div className="flex items-center gap-3">
-                    <span className="font-semibold text-green-600">
-                      +{formatCurrency(sale.total_revenue)}
-                    </span>
-                    <button
-                      onClick={() => handleRestore('sales', sale.id, `${sale.type} sale - ${sale.batch_name || 'Unknown'}`)}
-                      disabled={isProcessing}
-                      className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors disabled:opacity-50"
-                      title="Restore"
-                    >
-                      {isProcessing && processingAction === 'restore' ? (
-                        <div className="animate-spin h-4 w-4 border-2 border-blue-600 border-t-transparent rounded-full" />
-                      ) : (
-                        <RotateCcw className="h-4 w-4" />
-                      )}
-                    </button>
-                    <button
-                      onClick={() => handlePermanentDelete('sales', sale.id, `${sale.type} sale - ${sale.batch_name || 'Unknown'}`)}
-                      disabled={isProcessing}
-                      className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-50"
-                      title="Delete Permanently"
-                    >
-                      {isProcessing && processingAction === 'delete' ? (
-                        <div className="animate-spin h-4 w-4 border-2 border-red-600 border-t-transparent rounded-full" />
-                      ) : (
-                        <X className="h-4 w-4" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        )
-      )}
+                  )
+                })}
+              </div>
+            )
+
+          case 'sales':
+            return deletedSales.length === 0 ? (
+              <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-8 sm:p-12 text-center">
+                <Trash2 className="h-10 w-10 sm:h-12 sm:w-12 text-gray-400 mx-auto mb-3 sm:mb-4" />
+                <h3 className="text-base sm:text-lg font-medium text-gray-900 mb-2">No deleted sales</h3>
+                <p className="text-sm sm:text-base text-gray-600">Deleted sales will appear here. You can restore or permanently delete them.</p>
+              </div>
+            ) : (
+              <div className="bg-white rounded-xl shadow-sm border border-gray-100 divide-y divide-gray-100">
+                {deletedSales.map((sale) => {
+                  const isProcessing = processingId === sale.id
+                  const animationClass = isProcessing 
+                    ? processingAction === 'restore' 
+                      ? 'opacity-0 translate-x-full bg-green-50' 
+                      : 'opacity-0 -translate-x-full bg-red-50'
+                    : ''
+                  return (
+                    <div key={sale.id} className={`p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 transition-all duration-300 ${isProcessing ? animationClass : 'hover:bg-gray-50'}`}>
+                      <div className="flex items-start gap-3">
+                        <div className={`p-2 rounded-lg ${getSaleTypeColor(sale.type)} flex-shrink-0`}>
+                          {getSaleTypeIcon(sale.type)}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-1 sm:gap-2">
+                            <p className="font-semibold text-gray-900 text-sm sm:text-base">{sale.batch_name || 'Unknown Batch'}</p>
+                            <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${getSaleTypeColor(sale.type)}`}>
+                              {sale.type}
+                            </span>
+                          </div>
+                          <p className="text-xs sm:text-sm text-gray-600">
+                            {sale.quantity_count} units
+                            {sale.weight_kg && <span> • {sale.weight_kg} kg</span>}
+                            <span className="mx-1">•</span>
+                            Deleted {formatDate(sale.deleted_at)}
+                          </p>
+                          <p className={`text-xs mt-1 ${sale.days_remaining > 0 ? 'text-amber-600' : 'text-green-600'}`}>
+                            {formatDaysRemaining(sale.days_remaining)}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-0 border-t sm:border-0 border-gray-100">
+                        <span className="font-semibold text-green-600">
+                          +{formatCurrency(sale.total_revenue)}
+                        </span>
+                        <button
+                          onClick={() => openRestoreModal('sales', sale.id, `${sale.type} sale - ${sale.batch_name || 'Unknown'}`)}
+                          disabled={isProcessing}
+                          className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors disabled:opacity-50"
+                          title="Restore"
+                        >
+                          {isProcessing && processingAction === 'restore' ? (
+                            <div className="animate-spin h-4 w-4 border-2 border-blue-600 border-t-transparent rounded-full" />
+                          ) : (
+                            <RotateCcw className="h-4 w-4" />
+                          )}
+                        </button>
+                        <button
+                          onClick={() => openDeleteModal('sales', sale.id, `${sale.type} sale - ${sale.batch_name || 'Unknown'}`)}
+                          disabled={isProcessing}
+                          className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-50"
+                          title="Delete Permanently"
+                        >
+                          {isProcessing && processingAction === 'delete' ? (
+                            <div className="animate-spin h-4 w-4 border-2 border-red-600 border-t-transparent rounded-full" />
+                          ) : (
+                            <Trash2 className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )
+
+          case 'batches':
+            return deletedBatches.length === 0 ? (
+              <div className="bg-white rounded-xl shadow-sm border border-gray-100 p-8 sm:p-12 text-center">
+                <Trash2 className="h-10 w-10 sm:h-12 sm:w-12 text-gray-400 mx-auto mb-3 sm:mb-4" />
+                <h3 className="text-base sm:text-lg font-medium text-gray-900 mb-2">No deleted batches</h3>
+                <p className="text-sm sm:text-base text-gray-600">Deleted batches will appear here. You can restore or permanently delete them.</p>
+              </div>
+            ) : (
+              <div className="bg-white rounded-xl shadow-sm border border-gray-100 divide-y divide-gray-100">
+                {deletedBatches.map((batch) => {
+                  const isProcessing = processingId === batch.id
+                  const animationClass = isProcessing 
+                    ? processingAction === 'restore' 
+                      ? 'opacity-0 translate-x-full bg-green-50' 
+                      : 'opacity-0 -translate-x-full bg-red-50'
+                    : ''
+                  return (
+                    <div key={batch.id} className={`p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 transition-all duration-300 ${isProcessing ? animationClass : 'hover:bg-gray-50'}`}>
+                      <div className="flex items-start gap-3">
+                        <div className={`p-2 rounded-lg ${batch.type === 'meat' ? 'bg-red-100 text-red-600' : 'bg-yellow-100 text-yellow-600'} flex-shrink-0`}>
+                          {batch.type === 'meat' ? <Drumstick className="h-5 w-5" /> : <Egg className="h-5 w-5" />}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="font-medium text-gray-900 text-sm sm:text-base">{batch.name}</p>
+                          <p className="text-xs sm:text-sm text-gray-600">
+                            {batch.initial_count} birds • {batch.type}
+                            <span className="mx-1">•</span>
+                            Deleted {formatDate(batch.deleted_at)}
+                          </p>
+                          <p className={`text-xs mt-1 ${batch.days_remaining > 0 ? 'text-amber-600' : 'text-green-600'}`}>
+                            {formatDaysRemaining(batch.days_remaining)}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-0 border-t sm:border-0 border-gray-100">
+                        <button
+                          onClick={() => openRestoreModal('batches', batch.id, batch.name)}
+                          disabled={isProcessing}
+                          className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors disabled:opacity-50"
+                          title="Restore"
+                        >
+                          {isProcessing && processingAction === 'restore' ? (
+                            <div className="animate-spin h-4 w-4 border-2 border-blue-600 border-t-transparent rounded-full" />
+                          ) : (
+                            <RotateCcw className="h-4 w-4" />
+                          )}
+                        </button>
+                        <button
+                          onClick={() => openDeleteModal('batches', batch.id, batch.name)}
+                          disabled={isProcessing}
+                          className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-50"
+                          title="Delete Permanently"
+                        >
+                          {isProcessing && processingAction === 'delete' ? (
+                            <div className="animate-spin h-4 w-4 border-2 border-red-600 border-t-transparent rounded-full" />
+                          ) : (
+                            <Trash2 className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )
+
+          default:
+            return null
+        }
+      })()}
+
+      {/* Restore Confirmation Modal */}
+      <ConfirmModal
+        isOpen={restoreModal.isOpen}
+        onClose={() => setRestoreModal({ isOpen: false, table: null, id: null, itemName: '' })}
+        onConfirm={handleRestore}
+        title="Restore Item"
+        message={`Are you sure you want to restore "${restoreModal.itemName}"?\n\nIt will be moved back to the main list.`}
+        confirmText="Restore"
+        cancelText="Cancel"
+        type="info"
+      />
+
+      {/* Permanent Delete Confirmation Modal */}
+      <ConfirmModal
+        isOpen={deleteModal.isOpen}
+        onClose={() => setDeleteModal({ isOpen: false, table: null, id: null, itemName: '' })}
+        onConfirm={handlePermanentDelete}
+        title="⚠️ Permanent Delete"
+        message={`This will PERMANENTLY DELETE "${deleteModal.itemName}".\n\nThis action cannot be undone and the item cannot be recovered.\n\nAre you absolutely sure?`}
+        confirmText="Delete Permanently"
+        cancelText="Cancel"
+        type="danger"
+      />
     </div>
   )
 }

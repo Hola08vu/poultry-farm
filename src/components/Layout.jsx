@@ -77,21 +77,21 @@ function Layout({ children }) {
 
       {/* Bottom Navigation (Mobile) */}
       <nav className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 sm:hidden z-20">
-        <div className="grid grid-cols-4 h-16">
+        <div className="flex h-16">
           {navItems.map((item) => (
             <NavLink
               key={item.path}
               to={item.path}
               className={({ isActive }) =>
-                `flex flex-col items-center justify-center gap-1 transition-colors ${
+                `flex-1 flex flex-col items-center justify-center gap-1 px-1 transition-colors min-w-0 ${
                   isActive
                     ? 'text-farm-green-600 bg-farm-green-50'
                     : 'text-gray-600 hover:text-gray-900'
                 }`
               }
             >
-              <item.icon className="h-5 w-5" />
-              <span className="text-xs font-medium">{item.label}</span>
+              <item.icon className="h-5 w-5 flex-shrink-0" />
+              <span className="text-xs font-medium truncate w-full text-center">{item.label}</span>
             </NavLink>
           ))}
         </div>
@@ -108,7 +108,6 @@ function Layout({ children }) {
             <NavLink
               key={item.path}
               to={item.path}
-              onClick={() => setIsSidebarOpen(false)}
               className={({ isActive }) =>
                 `flex items-center gap-3 px-4 py-3 rounded-lg transition-colors ${
                   isActive
@@ -124,13 +123,6 @@ function Layout({ children }) {
         </div>
       </nav>
 
-      {/* Overlay for closing sidebar when clicking outside (optional) */}
-      {isSidebarOpen && (
-        <div 
-          className="hidden sm:block fixed inset-0 bg-black bg-opacity-0 z-10"
-          onClick={() => setIsSidebarOpen(false)}
-        />
-      )}
     </div>
   )
 }
