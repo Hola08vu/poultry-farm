@@ -27,7 +27,9 @@ function Sales() {
   const [deleteModal, setDeleteModal] = useState({ isOpen: false, id: null, saleInfo: '' })
 
   // Auto-calculated total revenue
-  const totalRevenue = (parseFloat(formData.quantity_count) || 0) * (parseFloat(formData.price_per_unit) || 0)
+  const totalRevenue = formData.type === 'meat' && formData.weight_kg
+    ? (parseFloat(formData.weight_kg) || 0) * (parseFloat(formData.price_per_unit) || 0)
+    : (parseFloat(formData.quantity_count) || 0) * (parseFloat(formData.price_per_unit) || 0)
 
   useEffect(() => {
     fetchBatches()
@@ -100,6 +102,7 @@ function Sales() {
           quantity_count: parseInt(formData.quantity_count),
           weight_kg: formData.weight_kg ? parseFloat(formData.weight_kg) : null,
           price_per_unit: parseFloat(formData.price_per_unit),
+          total_revenue: totalRevenue,
           date: formData.date,
         }])
 

@@ -33,7 +33,7 @@ CREATE TABLE public.expenses (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     batch_id uuid NOT NULL REFERENCES public.batches(id) ON DELETE CASCADE,
-    category text NOT NULL CHECK (category IN ('feed', 'medicine', 'utilities', 'other')),
+    category text NOT NULL CHECK (category IN ('chicks', 'feed', 'kanika', 'bhuss', 'medicine', 'utilities', 'other')),
     item_name text NOT NULL,
     feed_type text,
     quantity numeric CHECK (quantity > 0),
@@ -55,7 +55,7 @@ CREATE TABLE public.sales (
     quantity_count integer NOT NULL CHECK (quantity_count > 0),
     weight_kg numeric CHECK (weight_kg >= 0),
     price_per_unit numeric NOT NULL CHECK (price_per_unit >= 0),
-    total_revenue numeric GENERATED ALWAYS AS (quantity_count * price_per_unit) STORED,
+    total_revenue numeric,
     date date NOT NULL,
     created_at timestamptz DEFAULT NOW(),
     deleted_at timestamptz DEFAULT NULL

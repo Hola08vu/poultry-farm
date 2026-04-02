@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { Trash2, RotateCcw, AlertTriangle, Package, Stethoscope, Zap, MoreHorizontal, ShoppingCart, Scale, Egg, Drumstick } from 'lucide-react'
+import { Trash2, RotateCcw, AlertTriangle, Package, Stethoscope, Zap, MoreHorizontal, ShoppingCart, Scale, Egg, Drumstick, Bird, Wheat } from 'lucide-react'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../contexts/AuthContext'
 import { toast } from 'react-toastify'
@@ -7,7 +7,10 @@ import { useLocation } from 'react-router-dom'
 import ConfirmModal from '../components/ConfirmModal'
 
 const EXPENSE_CATEGORIES = [
+  { value: 'chicks', label: 'Chicks', icon: Bird, color: 'bg-green-100 text-green-600' },
   { value: 'feed', label: 'Feed', icon: Package, color: 'bg-amber-100 text-amber-600' },
+  { value: 'kanika', label: 'Kanika', icon: Wheat, color: 'bg-yellow-100 text-yellow-600' },
+  { value: 'bhuss', label: 'Bhuss', icon: Wheat, color: 'bg-orange-100 text-orange-600' },
   { value: 'medicine', label: 'Medicine', icon: Stethoscope, color: 'bg-red-100 text-red-600' },
   { value: 'utilities', label: 'Utilities', icon: Zap, color: 'bg-blue-100 text-blue-600' },
   { value: 'other', label: 'Other', icon: MoreHorizontal, color: 'bg-gray-100 text-gray-600' },

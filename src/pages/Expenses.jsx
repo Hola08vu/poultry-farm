@@ -1,18 +1,22 @@
 import React, { useState, useEffect } from 'react'
 import { toast } from 'react-toastify'
-import { DollarSign, Trash2, Filter, Package, Stethoscope, Zap, MoreHorizontal, Check, Hash, Type, Calculator } from 'lucide-react'
+import { DollarSign, Trash2, Filter, Package, Stethoscope, Zap, MoreHorizontal, Check, Hash, Calculator, Bird, Wheat } from 'lucide-react'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../contexts/AuthContext'
 import ConfirmModal from '../components/ConfirmModal'
 
 const EXPENSE_CATEGORIES = [
+  { value: 'chicks', label: 'Chicks', icon: Bird, color: 'bg-green-100 text-green-600' },
   { value: 'feed', label: 'Feed', icon: Package, color: 'bg-amber-100 text-amber-600' },
+  { value: 'kanika', label: 'Kanika', icon: Wheat, color: 'bg-yellow-100 text-yellow-600' },
+  { value: 'bhuss', label: 'Bhuss', icon: Wheat, color: 'bg-orange-100 text-orange-600' },
   { value: 'medicine', label: 'Medicine', icon: Stethoscope, color: 'bg-red-100 text-red-600' },
   { value: 'utilities', label: 'Utilities', icon: Zap, color: 'bg-blue-100 text-blue-600' },
   { value: 'other', label: 'Other', icon: MoreHorizontal, color: 'bg-gray-100 text-gray-600' },
 ]
 
 const FEED_TYPES = [
+  { value: 'boiler 0', label: 'Boiler 0' },
   { value: 'G1', label: 'G1',  },
   { value: 'G2', label: 'G2',  },
   { value: 'L3', label: 'L3',  },
@@ -43,6 +47,8 @@ function Expenses() {
 
   // Auto-calculate total amount
   const calculatedAmount = (parseFloat(formData.quantity) || 0) * (parseFloat(formData.price_per_unit) || 0)
+  const isAutoCalc = ['chicks', 'feed', 'kanika', 'bhuss'].includes(formData.category)
+  const isFeed = formData.category === 'feed'
 
   useEffect(() => {
     fetchBatches()
@@ -111,9 +117,9 @@ function Expenses() {
     e.preventDefault()
     setSubmitting(true)
 
-    const finalAmount = formData.category === 'feed' && calculatedAmount > 0
+    const finalAmount = isAutoCalc && calculatedAmount > 0
       ? calculatedAmount
-      : parseFloat(formData.amount)
+      : parseFloat(formData.amount || 0)
 
     try {
       const { error } = await supabase
@@ -122,12 +128,14 @@ function Expenses() {
           user_id: user.id,
           batch_id: formData.batch_id || null,
           category: formData.category,
-          item_name: formData.item_name,
-          feed_type: formData.category === 'feed' ? formData.feed_type : null,
+          item_name: formData.category === 'chicks' 
+            ? `${formData.feed_type} - ${formData.quantity} chicks` 
+            : (formData.item_name || `${formData.category} expense`),
+          feed_type: isAutoCalc ? formData.feed_type : null,
           quantity: formData.quantity ? parseFloat(formData.quantity) : null,
           price_per_unit: formData.price_per_unit ? parseFloat(formData.price_per_unit) : null,
           amount: finalAmount,
-          unit_type: formData.category === 'feed' ? formData.unit_type : null,
+          unit_type: isAutoCalc ? formData.unit_type : null,
           date: formData.date,
           notes: formData.notes,
         }])
@@ -219,8 +227,6 @@ function Expenses() {
     return category.label
   }
 
-  const isFeed = formData.category === 'feed'
-
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -246,7 +252,19 @@ function Expenses() {
                 <select
                   id="category"
                   value={formData.category}
-                  onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+                  onChange={(e) => {
+                    const newCat = e.target.value
+                    const isAuto = ['chicks', 'feed', 'kanika', 'bhuss'].includes(newCat)
+                    setFormData({
+                      ...formData,
+                      category: newCat,
+                      feed_type: newCat === 'chicks' ? 'boiler 0' : (newCat === 'feed' ? 'G1' : null),
+                      item_name: isAuto ? '' : '',
+                      quantity: isAuto ? '' : '',
+                      price_per_unit: isAuto ? '' : '',
+                      amount: isAuto ? '' : '',
+                    })
+                  }}
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-farm-green-500 focus:border-transparent"
                   required
                 >
@@ -281,122 +299,64 @@ function Expenses() {
                 )}
               </div>
 
-              {isFeed && (
+              {isAutoCalc && formData.category === 'feed' && (
                 <div>
                   <label htmlFor="feed_type" className="block text-sm font-medium text-gray-700 mb-1">
                     Feed Type *
                   </label>
                   <select
                     id="feed_type"
-                    value={formData.feed_type}
-                    onChange={(e) => handleFeedTypeChange(e.target.value)}
+                    value={formData.feed_type || ''}
+                    onChange={(e) => {
+                      const feed = FEED_TYPES.find(f => f.value === e.target.value)
+                      setFormData({
+                        ...formData,
+                        feed_type: e.target.value,
+                        price_per_unit: feed?.defaultPrice?.toString() || formData.price_per_unit
+                      })
+                    }}
                     className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-farm-green-500 focus:border-transparent"
-                    required={isFeed}
                   >
                     {FEED_TYPES.map((feed) => (
-                      <option key={feed.value} value={feed.value}>
-                        {feed.label} {feed.defaultPrice ? `(Rs ${Math.round(feed.defaultPrice).toLocaleString('en-IN')}/${formData.unit_type})` : ''}
-                      </option>
+                      <option key={feed.value} value={feed.value}>{feed.label}</option>
                     ))}
                   </select>
                 </div>
               )}
 
-              <div>
-                <label htmlFor="item_name" className="block text-sm font-medium text-gray-700 mb-1">
-                  Item Name *
-                </label>
-                <div className="relative">
-                  <Type className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-400" />
-                  <input
-                    type="text"
-                    id="item_name"
-                    value={formData.item_name}
-                    onChange={(e) => setFormData({ ...formData, item_name: e.target.value })}
-                    className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-farm-green-500 focus:border-transparent"
-                    placeholder={isFeed ? "e.g., Feed Purchase" : "e.g., Medicine A"}
-                    required
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
+              {!isAutoCalc && (
                 <div>
-                  <label htmlFor="quantity" className="block text-sm font-medium text-gray-700 mb-1">
-                    Quantity {isFeed && `(in ${formData.unit_type})`} *
-                  </label>
-                  <div className="relative">
-                    <Hash className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-400" />
-                    <input
-                      type="number"
-                      id="quantity"
-                      value={formData.quantity}
-                      onChange={(e) => setFormData({ ...formData, quantity: e.target.value })}
-                      className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-farm-green-500 focus:border-transparent"
-                      placeholder="0"
-                      min="0.01"
-                      step="0.01"
-                      required
-                    />
-                  </div>
-                </div>
-                <div>
-                  <label htmlFor="price_per_unit" className="block text-sm font-medium text-gray-700 mb-1">
-                    Price per {formData.unit_type || 'unit'} *
-                  </label>
-                  <div className="relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">rs</span>
-                    <input
-                      type="number"
-                      id="price_per_unit"
-                      value={formData.price_per_unit}
-                      onChange={(e) => setFormData({ ...formData, price_per_unit: e.target.value })}
-                      className="w-full pl-8 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-farm-green-500 focus:border-transparent"
-                      placeholder="0.00"
-                      min="0"
-                      step="0.01"
-                      required
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Auto-calculated Total */}
-              {calculatedAmount > 0 && (
-                <div className="bg-farm-green-50 border border-farm-green-200 rounded-lg p-3">
-                  <div className="flex items-center gap-2 mb-1">
-                    <Calculator className="h-4 w-4 text-farm-green-600" />
-                    <span className="text-sm font-medium text-farm-green-800">Calculated Total</span>
-                  </div>
-                  <p className="text-lg font-bold text-farm-green-700">
-                    {formatCurrency(calculatedAmount)}
-                  </p>
-                  <p className="text-xs text-farm-green-600">
-                    {formData.quantity} {formData.unit_type} × Rs {Math.round(parseFloat(formData.price_per_unit || 0)).toLocaleString('en-IN')}/{formData.unit_type}
-                  </p>
+                  <label htmlFor="item_name" className="block text-sm font-medium text-gray-700 mb-1">Item Name *</label>
+                  <input type="text" id="item_name" value={formData.item_name} onChange={(e) => setFormData({ ...formData, item_name: e.target.value })} className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-farm-green-500 focus:border-transparent" placeholder="e.g., Medicine A" required />
                 </div>
               )}
 
-              {/* Manual amount override for non-feed items */}
-              {!isFeed && (
+              {!isAutoCalc && (
                 <div>
-                  <label htmlFor="amount" className="block text-sm font-medium text-gray-700 mb-1">
-                    Total Amount *
-                  </label>
+                  <label htmlFor="amount" className="block text-sm font-medium text-gray-700 mb-1">Total Amount *</label>
                   <div className="relative">
                     <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500">rs</span>
-                    <input
-                      type="number"
-                      id="amount"
-                      value={formData.amount}
-                      onChange={(e) => setFormData({ ...formData, amount: e.target.value })}
-                      className="w-full pl-8 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-farm-green-500 focus:border-transparent"
-                      placeholder="0.00"
-                      min="0"
-                      step="0.01"
-                      required
-                    />
+                    <input type="number" id="amount" value={formData.amount} onChange={(e) => setFormData({ ...formData, amount: e.target.value })} className="w-full pl-8 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-farm-green-500 focus:border-transparent" placeholder="0.00" min="0" step="0.01" required />
                   </div>
+                </div>
+              )}
+
+              {isAutoCalc && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="quantity" className="block text-sm font-medium text-gray-700 mb-1">Quantity *</label>
+                    <input type="number" id="quantity" value={formData.quantity} onChange={(e) => setFormData({ ...formData, quantity: e.target.value })} className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-farm-green-500 focus:border-transparent" placeholder="0" min="0.01" step="0.01" required />
+                  </div>
+                  <div>
+                    <label htmlFor="price_per_unit" className="block text-sm font-medium text-gray-700 mb-1">{['feed', 'kanika', 'bhuss'].includes(formData.category) ? 'Price per bora *' : 'Price per piece *'}</label>
+                    <input type="number" id="price_per_unit" value={formData.price_per_unit} onChange={(e) => setFormData({ ...formData, price_per_unit: e.target.value })} className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-farm-green-500 focus:border-transparent" placeholder="0.00" min="0" step="0.01" required />
+                  </div>
+                </div>
+              )}
+
+              {isAutoCalc && calculatedAmount > 0 && (
+                <div className="bg-farm-green-50 border border-farm-green-200 rounded-lg p-3">
+                  <span className="text-sm font-medium text-farm-green-800">Calculated Total: {formatCurrency(calculatedAmount)}</span>
                 </div>
               )}
 
@@ -430,7 +390,7 @@ function Expenses() {
 
               <button
                 type="submit"
-                disabled={submitting || !formData.batch_id || !formData.item_name || !formData.quantity || !formData.price_per_unit}
+                disabled={submitting || !formData.batch_id || (isAutoCalc ? (!formData.quantity || !formData.price_per_unit) : (!formData.item_name || !formData.amount))}
                 className="w-full bg-farm-green-600 text-white py-2 px-4 rounded-lg hover:bg-farm-green-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
               >
                 {submitting ? (
